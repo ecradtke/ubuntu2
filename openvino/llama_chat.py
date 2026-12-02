@@ -141,8 +141,9 @@ def rss_mb(pid: Optional[int]) -> Optional[float]:
 
 
 def gpu_mb(pid: Optional[int]) -> Optional[float]:
-    """GPU buffer memory a process holds, from the DRM fdinfo the xe/i915 drivers publish (drm-total-* keys).
-    On the Arc iGPU this is shared system RAM that 'top' does not count in RES."""
+    """GPU buffer memory a process holds, from the DRM fdinfo the xe/i915 drivers publish (drm-total-<region> keys,
+    e.g. drm-total-gtt / -system / -stolen / -vram0). On the Arc iGPU this is shared system RAM that 'top' does not
+    count in RES. xe also publishes drm-total-cycles-<engine> (GPU busy counters, not memory): those are skipped."""
     if not pid:
         return None
     seen, total = set(), 0.0
@@ -161,8 +162,10 @@ def gpu_mb(pid: Optional[int]) -> Optional[float]:
         if not cid or cid.group(1) in seen:
             continue
         seen.add(cid.group(1))
-        for m in re.finditer(r"^drm-total-[\w-]+:\s*(\d+)\s*(B|KiB|MiB|GiB)?", text, re.M):
-            total += int(m.group(1)) * units.get(m.group(2) or "B", 1 / 2**20)
+        for m in re.finditer(r"^drm-total-([\w-]+):\s*(\d+)\s*(B|KiB|MiB|GiB)?\s*$", text, re.M):
+            if "cycles" in m.group(1):
+                continue
+            total += int(m.group(2)) * units.get(m.group(3) or "B", 1 / 2**20)
     return round(total, 1) if seen else None
 
 
