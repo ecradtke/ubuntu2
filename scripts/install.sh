@@ -2,12 +2,13 @@
 # ==============================================================================
 # K13 AI Stack - installer for Ubuntu Desktop (native services, no containers)
 #
-# Usage: ./scripts/install.sh [--units-only] [--upgrade-qdrant] [--skip-qdrant] [--skip-llama] [--keep-embed-model] [--with-share] [--with-backups] [--with-launcher] [--with-reports]
+# Usage: ./scripts/install.sh [--units-only] [--upgrade-qdrant] [--skip-qdrant] [--skip-llama] [--skip-npu] [--keep-embed-model] [--with-share] [--with-backups] [--with-launcher] [--with-reports]
 #   (no flags)        full install: packages, folders, Python envs, Qdrant, systemd units, start services
 #   --units-only      only (re)install the systemd units
 #   --upgrade-qdrant  download the latest Qdrant even if one is installed
 #   --skip-qdrant     do not install Qdrant (you provide your own on port 6333)
 #   --skip-llama      do not build llama.cpp (chat engine); run ./scripts/install-llama.sh yourself
+#   --skip-npu        do not install Intel's NPU driver (embeddings); run ./scripts/install-npu.sh yourself
 #   --with-share      also create the dropit folder and share it on the network (Samba; asks for a share password)
 #   --with-backups    also schedule the nightly backups (cron, 04:00 project+Qdrant, 04:15 PostgreSQL)
 #   --keep-embed-model  do not reset EMBED_MODEL in .env to BGE Base (BAAI/bge-base-en-v1.5)
@@ -18,11 +19,11 @@
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
 
-UNITS_ONLY=false; UPGRADE_QDRANT=false; SKIP_QDRANT=false; SKIP_LLAMA=false; KEEP_EMBED=false; WITH_SHARE=false; WITH_BACKUPS=false; WITH_LAUNCHER=false; WITH_REPORTS=false
+UNITS_ONLY=false; UPGRADE_QDRANT=false; SKIP_QDRANT=false; SKIP_LLAMA=false; SKIP_NPU=false; KEEP_EMBED=false; WITH_SHARE=false; WITH_BACKUPS=false; WITH_LAUNCHER=false; WITH_REPORTS=false
 for a in "$@"; do
   case "$a" in
-    --units-only) UNITS_ONLY=true ;; --upgrade-qdrant) UPGRADE_QDRANT=true ;; --skip-qdrant) SKIP_QDRANT=true ;; --skip-llama) SKIP_LLAMA=true ;; --keep-embed-model) KEEP_EMBED=true ;; --with-share) WITH_SHARE=true ;; --with-backups) WITH_BACKUPS=true ;; --with-launcher) WITH_LAUNCHER=true ;; --with-reports) WITH_REPORTS=true ;;
-    -h|--help) sed -n 2,16p "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --units-only) UNITS_ONLY=true ;; --upgrade-qdrant) UPGRADE_QDRANT=true ;; --skip-qdrant) SKIP_QDRANT=true ;; --skip-llama) SKIP_LLAMA=true ;; --skip-npu) SKIP_NPU=true ;; --keep-embed-model) KEEP_EMBED=true ;; --with-share) WITH_SHARE=true ;; --with-backups) WITH_BACKUPS=true ;; --with-launcher) WITH_LAUNCHER=true ;; --with-reports) WITH_REPORTS=true ;;
+    -h|--help) sed -n 2,17p "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "Unknown option: $a" ;;
   esac
 done
@@ -107,6 +108,8 @@ fi
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git curl ca-certificates python3 python3-venv python3-dev python3-pip \
   build-essential libpq-dev postgresql-client unzip jq util-linux >/dev/null
 sudo usermod -aG render,video "$USER_NAME" || true     # NPU/GPU device access for your own shells
+if $SKIP_NPU; then log "Skipping the Intel NPU driver."
+else "$BASE_DIR/scripts/install-npu.sh" || warn "NPU driver install failed; embeddings run on the CPU until ./scripts/install-npu.sh succeeds and you reboot."; fi
 
 # ---- 3. Folders ---------------------------------------------------------------------
 log "Creating folders..."
@@ -213,4 +216,4 @@ $WITH_SHARE   || echo "  - Network share: ./scripts/setup-share.sh      (shares 
 $WITH_LAUNCHER || echo "  - App menu icon: ./scripts/desktop-launcher.sh  (opens the portal from the Ubuntu Desktop app grid)"
 $WITH_BACKUPS || echo "  - Backups:       ./scripts/install-cron.sh     (nightly 04:00 / 04:15)"
 $WITH_REPORTS || echo "  - Reports:       ./scripts/install-reports.sh  (nightly AI, Minnesota and gas price reports at 00:00)"
-echo "  (Log out and back in once so your shell picks up the render/video groups.)"
+echo "  - First install:  sudo reboot   (loads the NPU firmware and your new render/video groups; the services start again by themselves)"

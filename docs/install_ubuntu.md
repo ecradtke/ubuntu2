@@ -44,7 +44,7 @@ Set at least:
 | `HF_TOKEN` | Hugging Face token (model downloads) |
 | `DROPIT_DIR` | backup folder (default `/srv/dropit`) |
 
-What the installer does: installs OS packages, creates `/var/lib/k13/{openvino,gguf,qdrant}` and `/opt/k13/qdrant`, builds `.venv` (portal + RSS sync) and,
+What the installer does: installs OS packages and Intel's NPU driver (`scripts/install-npu.sh`), creates `/var/lib/k13/{openvino,gguf,qdrant}` and `/opt/k13/qdrant`, builds `.venv` (portal + RSS sync) and,
 if needed, `.venv-openvino`, builds **llama.cpp** (Vulkan) into `/opt/k13/llama.cpp` with `scripts/install-llama.sh`, downloads the latest native **Qdrant**
 and its dashboard, installs the systemd units and starts everything.
 
@@ -55,6 +55,8 @@ It is safe to run again at any time.
 **Python version note (Ubuntu 26.04):** the stock Python may be newer than what the OpenVINO/torch wheels support. If pip prints "no matching
 distribution", set `OPENVINO_PYTHON` to the interpreter where OpenVINO already works and run
 `$OPENVINO_PYTHON -m pip install -r openvino/requirements.txt` for whatever is missing.
+
+**Reboot once after the first install** (`sudo reboot`) so the NPU loads its firmware. Until then the embeddings may run on the CPU.
 
 ## 3. First start and models
 The first start of `k13-openvino` exports and compiles the embedding model for the NPU and downloads the chat model (about 5 GB for Qwen3 8B Q4_K_M)
