@@ -36,6 +36,8 @@ except ImportError:  # pragma: no cover
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = Path(__file__).resolve().parent / "reports.json"
 TEMPLATES = Path(__file__).resolve().parent / "templates"
+HELD_FILE = ".held.json"   # in the reports folder: {date: [report ids]} waiting for analysis mode
+EXIT_HELD = 75             # tells k13-reports.service to try again in 15 minutes
 SYSTEM_PROMPT = ("You are an objective, analytical news editor. You write short, factual briefs using only "
                  "the articles you are given, and you never invent facts, names, figures or links.")
 
@@ -281,6 +283,10 @@ def build_prompt(report: dict, arts: list[dict], tz, label: str) -> str:
     )
 
 
+class Held(Exception):
+    """The AI server is in OpenClaw mode; the reports wait until it is back in analysis mode."""
+
+
 def post_with_retry(requests, url: str, payload: dict, timeout: int, wait_s: int):
     """The AI server answers 503 while the chat model loads; keep retrying for up to wait_s seconds."""
     deadline = time.time() + wait_s
@@ -290,6 +296,8 @@ def post_with_retry(requests, url: str, payload: dict, timeout: int, wait_s: int
             if r.status_code != 503:
                 r.raise_for_status()
                 return r.json()
+            if r.headers.get("X-K13-Mode") == "openclaw":
+                raise Held
             why = r.text[:200]
         except requests.exceptions.ConnectionError as e:
             why = f"cannot connect ({e.__class__.__name__})"
@@ -341,6 +349,37 @@ def save_firestore(client, env: dict, rec: dict) -> str:
             "window_end": datetime.fromisoformat(rec["window_end"]), "saved_at": firestore.SERVER_TIMESTAMP}
     client.collection(env.get("FIRESTORE_COLLECTION", "k13_reports")).document(doc_id).set(data)
     return doc_id
+
+
+# ---------------------------------------------------------------- reports held by OpenClaw mode
+def load_held(out_dir: Path) -> dict[str, list[str]]:
+    """{date: [report ids]} still to be written, from earlier runs that met OpenClaw mode."""
+    try:
+        return json.loads((out_dir / HELD_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_held(out_dir: Path, held: dict[str, list[str]]) -> None:
+    path = out_dir / HELD_FILE
+    held = {d: ids for d, ids in sorted(held.items()) if ids}
+    if held:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(held), encoding="utf-8")
+    else:
+        path.unlink(missing_ok=True)
+
+
+def plan_jobs(reports: list[dict], held: dict[str, list[str]], tz, now: datetime | None = None) -> list[tuple[dict, date]]:
+    """(report, day) pairs for a scheduled run: held days first, then today's normal run. If the normal run's own day
+    is in the held list, an earlier try already started it, so only its held reports are left."""
+    by_id = {r["id"]: r for r in reports}
+    jobs = [(by_id[i], date.fromisoformat(d)) for d, ids in sorted(held.items()) for i in ids if i in by_id]
+    for r in reports:
+        label = resolve_window(r, tz, None, now)[2]
+        if label not in held:
+            jobs.append((r, date.fromisoformat(label)))
+    return jobs
 
 
 # ---------------------------------------------------------------- main
@@ -479,14 +518,30 @@ def main(argv=None) -> int:
             fs_error = True
 
     failed = ["firestore"] if fs_error else []
-    for r in reports:
+    scheduled = not (args.date or args.report or args.dry_run)   # the nightly run, or the same command by hand
+    held = load_held(args.out_dir) if scheduled else {}
+    jobs = plan_jobs(reports, held, tz) if scheduled else [(r, args.date) for r in reports]
+    for n, (r, day) in enumerate(jobs):
+        args.date = day
         try:
             if not run_report(r, env, q, coll, tz, args, fs, requests):
                 failed.append(r["id"])
+        except Held:
+            print("\n[reports] OpenClaw mode is on: the remaining reports are held. "
+                  "Switch back with ./scripts/k13ctl.sh mode analysis")
+            if not scheduled:
+                return 1
+            left: dict[str, list[str]] = {}
+            for r2, d2 in jobs[n:]:
+                left.setdefault(d2.isoformat(), []).append(r2["id"])
+            save_held(args.out_dir, left)
+            return EXIT_HELD
         except Exception as e:
             print(f"  [!] {r['id']} failed: {e}")
             failed.append(r["id"])
-    print(f"\n[reports] done: {len(reports) - len(failed)} ok, {len(failed)} failed {failed or ''}")
+    if scheduled:
+        save_held(args.out_dir, {})
+    print(f"\n[reports] done: {len(jobs) - len(failed)} ok, {len(failed)} failed {failed or ''}")
     return 1 if failed else 0
 
 

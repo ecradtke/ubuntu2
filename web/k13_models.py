@@ -41,6 +41,9 @@ CURATED_LLMS: tuple[LLMModel, ...] = (
     LLMModel("Qwen/Qwen3-8B-GGUF:Q4_K_M", "Qwen3 8B", "8B", 5.0, 32_768, ("reasoning", "coding", "general"),
              "Default model. Best quality in the 8B class for analysis, RAG and code; answers directly "
              "(thinking off, LLM_THINKING in .env).", default=True, recommended=True, badge="🔥"),
+    LLMModel("unsloth/Qwen3.5-9B-GGUF:Q4_K_M", "Qwen3.5 9B", "9B", 5.7, 32_768, ("reasoning", "coding", "general"),
+             "Newer than Qwen3 8B and good at using tools. This is the model OpenClaw mode loads (with a longer "
+             "context); pick it here to use it for summaries too."),
     LLMModel("unsloth/gemma-4-E4B-it-GGUF:Q4_K_M", "Gemma 4 E4B", "4B effective", 5.0, 32_768, ("general",),
              "Strong instruction following and clean summaries. On OpenVINO it ran out of memory at 32K; "
              "llama.cpp's sliding-window KV cache is much smaller. Check with ./scripts/chat-probe.sh."),
@@ -108,5 +111,21 @@ def request_switch(base: str, model: str, kind: str = "llm") -> tuple[bool, str]
     if r.status_code == 200:
         return True, "Switch started. The server answers 503 until the new model is loaded."
     if r.status_code == 409:
-        return False, "A switch is already in progress."
+        return False, r.json().get("message") or "A switch is already in progress."
     return False, f"Server error {r.status_code}: {r.text[:160]}"
+
+
+MODE_NAMES = {"analysis": "Analysis mode", "openclaw": "OpenClaw mode"}
+
+
+def request_mode(base: str, mode: str, force: bool = False) -> tuple[bool, str]:
+    """Ask the AI server to give the GPU to the summaries ("analysis") or to OpenClaw ("openclaw")."""
+    try:
+        r = requests.post(f"{base.rstrip('/')}/api/mode", json={"mode": mode, "force": force}, timeout=5)
+        j = r.json()
+    except Exception as e:
+        return False, f"Connection error: {e}"
+    if r.status_code == 200:
+        return True, f"{MODE_NAMES[mode]}: " + ("already on." if j.get("status") == "ready" else
+                                                "loading the model. The first time, it is downloaded (about 6 GB).")
+    return False, str(j.get("message") or j.get("detail") or f"Server error {r.status_code}")

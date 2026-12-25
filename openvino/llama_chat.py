@@ -66,6 +66,8 @@ def explain_exit(code: Optional[int]) -> str:
 # The KV cache is stored as q8_0 (half the memory of f16). Check a model with: ./scripts/chat-probe.sh
 CHAT_MODELS: Dict[str, int] = {
     "Qwen/Qwen3-8B-GGUF:Q4_K_M": 32_768,
+    # hybrid model: only a quarter of its layers keep a KV cache, so long contexts cost little memory
+    "unsloth/Qwen3.5-9B-GGUF:Q4_K_M": 32_768,
     "Qwen/Qwen3-4B-GGUF:Q4_K_M": 32_768,
     "unsloth/gemma-4-E4B-it-GGUF:Q4_K_M": 32_768,
     "ggml-org/gemma-3-4b-it-GGUF:Q4_K_M": 32_768,
@@ -74,6 +76,11 @@ CHAT_MODELS: Dict[str, int] = {
     "bartowski/Meta-Llama-3.1-8B-Instruct-GGUF:Q4_K_M": 32_768,
 }
 UNLISTED_MODEL_CTX = 16_384
+
+# OpenClaw mode (server.py): one model with a longer context, because agents send long system prompts and tool lists.
+OPENCLAW_MODEL = (os.getenv("OPENCLAW_MODEL") or "").strip() or "unsloth/Qwen3.5-9B-GGUF:Q4_K_M"
+OPENCLAW_ALIAS = "local-llm"   # the model id OpenClaw asks for, whatever model is loaded
+OPENCLAW_CONTEXT = int(os.getenv("OPENCLAW_CONTEXT") or "65536")
 
 
 def context_for(model_id: str) -> int:
@@ -289,7 +296,7 @@ class LlamaServer:
         return bool(self._help) and re.search(rf"(^|[\s,]){re.escape(flag)}([\s,=]|$)", self._help, re.M) is not None
 
     # --- lifecycle -----------------------------------------------------------
-    def args(self, model_path: str, ctx: int) -> List[str]:
+    def args(self, model_path: str, ctx: int, alias: Optional[str] = None) -> List[str]:
         a = [LLAMA_SERVER_BIN, "--model", model_path, "--host", LLAMA_HOST, "--port", str(LLAMA_PORT),
              "--ctx-size", str(ctx), "--n-gpu-layers", "999", "--parallel", "1",
              "--flash-attn", "on", "--cache-type-k", "q8_0", "--cache-type-v", "q8_0",
@@ -307,6 +314,12 @@ class LlamaServer:
         # prompt starts faster. Every RAG question has a different prompt, so it only grows RAM after each chat.
         if self.has_flag("--cache-ram"):
             a += ["--cache-ram", "0"]
+        # Hybrid models (Qwen3.5) save snapshots of their state in host RAM while reading a prompt, 32 by default,
+        # which can add up to gigabytes. A few are enough to continue a conversation without rereading all of it.
+        if self.has_flag("--ctx-checkpoints"):
+            a += ["--ctx-checkpoints", "8"]
+        if alias:
+            a += ["--alias", alias]
         # Newer builds hide info lines by default; we need "offloaded N/M layers" and the buffer sizes in the log
         if self.has_flag("--log-verbosity"):
             a += ["--log-verbosity", "3"]
@@ -315,7 +328,8 @@ class LlamaServer:
             a += ["--log-file", LLAMA_LOG_FILE]
         return a + LLAMA_EXTRA_ARGS
 
-    def start(self, model_id: str, model_path: str, ctx: int, timeout: float = 900) -> None:
+    def start(self, model_id: str, model_path: str, ctx: int, timeout: float = 900,
+              alias: Optional[str] = None) -> None:
         """Start llama-server and wait until the model is loaded. Raises RuntimeError on failure."""
         if not (os.path.isfile(LLAMA_SERVER_BIN) and os.access(LLAMA_SERVER_BIN, os.X_OK)):
             raise RuntimeError(f"llama-server not found at {LLAMA_SERVER_BIN}. Run ./scripts/install-llama.sh "
@@ -335,7 +349,7 @@ class LlamaServer:
         time.sleep(0.5)
         if LLAMA_LOG_FILE:
             os.makedirs(os.path.dirname(LLAMA_LOG_FILE), exist_ok=True)
-        cmd = self.args(model_path, ctx)
+        cmd = self.args(model_path, ctx, alias)
         logger.info("[llama] Starting: " + " ".join(cmd))
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
                                      errors="replace")
@@ -466,13 +480,15 @@ class LlamaServer:
         with requests.post(f"{BASE_URL}/completion", json=body, stream=True, timeout=(10, 1800)) as r:
             if r.status_code != 200:
                 raise RuntimeError(f"llama-server HTTP {r.status_code}: {r.text[:300]}")
-            for raw in r.iter_lines(decode_unicode=True):
+            # bytes, not decode_unicode: requests would read this stream as Latin-1, which garbles characters such as
+            # curly quotes and breaks the JSON when a character contains the byte 0x85 (e.g. "Å")
+            for raw in r.iter_lines():
                 if cancelled():
                     return
-                if not raw or not raw.startswith("data:"):
+                if not raw or not raw.startswith(b"data:"):
                     continue
                 data = raw[5:].strip()
-                if data == "[DONE]":
+                if data == b"[DONE]":
                     return
                 chunk = json.loads(data)
                 if "error" in chunk:

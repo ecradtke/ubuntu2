@@ -44,17 +44,7 @@ fi
 
 # ---- work out the LAN to allow ---------------------------------------------------------------
 if [[ -z "$SUBNET" ]]; then
-  SUBNET="$(python3 - <<'PY' 2>/dev/null || true
-import ipaddress, re, subprocess
-try:
-    dev = re.search(r"dev (\S+)", subprocess.check_output(["ip", "-4", "route", "get", "1.1.1.1"], text=True)).group(1)
-    line = subprocess.check_output(["ip", "-4", "-o", "addr", "show", "dev", dev], text=True)
-    cidr = re.search(r"inet (\S+)", line).group(1)
-    print(ipaddress.ip_interface(cidr).network)
-except Exception:
-    pass
-PY
-)"
+  SUBNET="$(lan_subnet)"
 fi
 [[ -n "$SUBNET" ]] || die "Could not detect your network. Pass it yourself, for example: --subnet 192.168.4.0/24"
 [[ "$SUBNET" =~ ^[0-9.]+/[0-9]+$ ]] || die "--subnet must look like 192.168.4.0/24"

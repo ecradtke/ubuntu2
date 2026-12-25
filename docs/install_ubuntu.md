@@ -121,6 +121,26 @@ Reports are saved in `/var/lib/k13/reports/<date>/` and in Firestore (`eve42`, c
   then `./scripts/k13ctl.sh restart web`.
 - The services start at boot, before anyone logs in, exactly as on a server. You do not need to stay logged in for them to keep running.
 
+## 4c. OpenClaw on your laptop
+On this server, once:
+```bash
+./scripts/setup-openclaw.sh            # API key + home network only; prints the laptop's settings (again with --show)
+./scripts/k13ctl.sh mode openclaw      # the first time, this downloads Qwen3.5 9B (about 6 GB)
+```
+On the laptop (Windows, Mac or Linux), save the printed block as `k13.patch.json5`, then:
+```bash
+openclaw config patch --file k13.patch.json5
+openclaw infer model run --local --model k13/local-llm --prompt "Reply with exactly: pong"
+```
+Go back to summaries with `./scripts/k13ctl.sh mode analysis` or the Model Switcher tab.
+- **Security:** port 8082 needs the key and accepts only `OPENCLAW_ALLOW`. Traffic is plain http, so keep it on your home network and never
+  forward the port on your router. To allow only the laptop: `--subnet <laptop-ip>/32`.
+- **Slow first answer:** OpenClaw sends a long prompt (about 12K tokens even with `localModelLean`, about 33K without it).
+  Later answers in the same conversation reuse most of it.
+- **The model does not fit:** the server returns to analysis mode and shows the error. Lower `OPENCLAW_CONTEXT` in `.env` (32768; not below
+  16384), restart with `./scripts/k13ctl.sh restart openvino`, and set the same `contextWindow` on the laptop.
+- **The server's address changed:** reserve it in your router, or use `<server-name>.local` in `baseUrl`.
+
 ## 5. Everyday commands
 | Task | Command |
 |---|---|
@@ -130,7 +150,8 @@ Reports are saved in `/var/lib/k13/reports/<date>/` and in Firestore (`eve42`, c
 | Sync RSS now | `./scripts/k13ctl.sh sync` (skipped if a sync is already running on this or another computer) |
 | Pause / resume the 5-minute sync | `./scripts/k13ctl.sh timer off` / `on` |
 | Nightly reports | `./scripts/k13ctl.sh reports --dry-run` / `reports` / `logs reports` |
-| Run llama-server alone for OpenClaw | `./scripts/start-llama.sh` |
+| Give the GPU to OpenClaw / back to summaries | `./scripts/k13ctl.sh mode openclaw` / `mode analysis` |
+| Run llama-server alone, with everything else stopped | `./scripts/start-llama.sh` |
 | After editing `.env` | `./scripts/k13ctl.sh restart all` |
 | Update code | `./scripts/update.sh` |
 | Upgrade Qdrant | `./scripts/install.sh --upgrade-qdrant` |

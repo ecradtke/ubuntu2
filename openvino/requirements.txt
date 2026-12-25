@@ -11,4 +11,5 @@ uvicorn[standard]
 pydantic
 huggingface-hub
 requests
+httpx
 torch

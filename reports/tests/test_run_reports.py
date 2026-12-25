@@ -181,3 +181,43 @@ def test_ranking_stays_inside_keyword_matches(qdrant):
     assert len(arts) == 3  # 'other group - excluded' is in the window but lacks the keyword
     chosen = rr.select_articles(qdrant, "rss_articles", flt, arts, report, lambda t: [1, 0, 0, 1])
     assert len(chosen) == 1 and "included" in chosen[0]["title"]
+
+
+# ---------------------------------------------------------------- held by OpenClaw mode
+def test_reports_are_held_and_caught_up(qdrant, tmp_path, monkeypatch):
+    """Two nights in OpenClaw mode, then back to analysis: both days are written, once each."""
+    import qdrant_client
+    import requests
+
+    state = {"openclaw": True, "day": date(2026, 12, 2)}
+    done = []
+
+    class HeldResp(FakeResp):
+        status_code, headers, text = 503, {"X-K13-Mode": "openclaw"}, "held"
+
+    def post(url, json, timeout):
+        return HeldResp({}) if state["openclaw"] else FakeResp({"model": "fake", "message": {"content": "body"}})
+
+    def run_report(report, env, q, coll, tz, args, fs, req):
+        rr.post_with_retry(req, "http://x/api/chat", {}, 1, 1)
+        done.append((report["id"], args.date.isoformat()))
+        return True
+
+    config = tmp_path / "r.json"
+    config.write_text(json.dumps([{"id": "a", "prompt": "p"}, {"id": "b", "prompt": "p"}]))
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(qdrant_client, "QdrantClient", lambda **kw: qdrant)
+    monkeypatch.setattr(rr, "run_report", run_report)
+    real = rr.resolve_window
+    monkeypatch.setattr(rr, "resolve_window", lambda r, tz, d, now=None: real(r, tz, d or state["day"]))
+    argv = ["--config", str(config), "--out-dir", str(tmp_path / "out"), "--no-firestore"]
+
+    assert rr.main(argv) == rr.EXIT_HELD
+    assert rr.main(argv) == rr.EXIT_HELD          # the retry 15 minutes later changes nothing
+    state["day"] = date(2026, 12, 3)
+    assert rr.main(argv) == rr.EXIT_HELD
+    assert rr.load_held(tmp_path / "out") == {"2026-12-02": ["a", "b"], "2026-12-03": ["a", "b"]}
+    state["openclaw"] = False
+    assert rr.main(argv) == 0
+    assert done == [("a", "2026-12-02"), ("b", "2026-12-02"), ("a", "2026-12-03"), ("b", "2026-12-03")]
+    assert rr.load_held(tmp_path / "out") == {}
