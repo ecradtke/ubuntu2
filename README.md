@@ -43,6 +43,7 @@ Full guide (prerequisites, GPU/NPU notes, models, troubleshooting): [docs/instal
 |---|---|
 | `install.sh` | Idempotent installer: packages, folders, Python envs, llama.cpp, Qdrant, systemd units |
 | `install-llama.sh` | Build (or upgrade) llama.cpp's `llama-server` for the Arc iGPU: Vulkan by default, `--backend sycl` for oneAPI |
+| `install-npu.sh` | Installs Intel's user-space NPU driver for the embeddings (run by `install.sh`; reboot once afterwards) |
 | `chat-probe.sh` | Ask the active chat model for a planted fact at several prompt sizes (also `k13ctl.sh probe`) |
 | `update.sh` | `git pull`, refresh packages and units, restart services |
 | `k13ctl.sh` | `status`, `start/stop/restart <svc>`, `logs <svc>`, `sync`, `timer on/off`, `test`, `mem`, `probe`, `brief`, `reports`, `backup` |

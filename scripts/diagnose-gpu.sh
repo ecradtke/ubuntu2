@@ -27,7 +27,7 @@ getent group render video
 
 hdr "Intel GPU / NPU user-space drivers installed"
 dpkg -l 2>/dev/null | awk '/^ii/ {print $2"  "$3}' | grep -iE 'intel-opencl|libze|level-zero|intel-npu|intel-fw-npu|libigc|intel-igc|intel-gmmlib|intel-graphics' \
-  || echo "  NONE found: install the Intel compute runtime (GPU) and the Intel NPU driver"
+  || echo "  NONE found: for NPU embeddings run ./scripts/install-npu.sh, then reboot"
 command -v clinfo >/dev/null && { echo; echo "clinfo -l:"; clinfo -l 2>&1 | head -20; } || echo "(clinfo not installed: sudo apt install clinfo)"
 
 hdr "Kernel messages for GPU / NPU (needs sudo)"
