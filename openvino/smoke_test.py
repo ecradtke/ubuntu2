@@ -73,6 +73,10 @@ def main():
         ok = False
         print(f"[!] Embedding test failed: {err or 'HTTP ' + str(status)}")
 
+    if ((h or {}).get("mode") or {}).get("mode") == "openclaw":
+        print("[*] Chat test skipped: OpenClaw mode is on (back to summaries: ./scripts/k13ctl.sh mode analysis)")
+        return 0 if ok else 1
+
     print("[*] Chat test...")
     status, j, err = call(url, "/api/generate", {"prompt": "Reply with the single word: ready", "stream": False}, timeout=600)
     if j and "response" in j:

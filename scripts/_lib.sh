@@ -25,6 +25,32 @@ load_k13_env() {
   export K13_DATA_DIR OV_MODELS_DIR OV_HOST OV_PORT QDRANT_PORT
 }
 
+env_set() {                 # env_set KEY VALUE  -> replace or add the line in .env
+  python3 - "$ENV_FILE" "$1" "$2" <<'PY'
+import re, sys
+path, key, value = sys.argv[1:]
+with open(path, encoding="utf-8") as f:
+    lines = f.read().splitlines()
+hits = [i for i, l in enumerate(lines) if re.match(rf"\s*{re.escape(key)}=", l)]
+if hits:
+    lines[hits[-1]] = f"{key}={value}"      # env_get uses the last one
+else:
+    lines.append(f"{key}={value}")
+with open(path, "w", encoding="utf-8") as f:   # same file, so its 600 permissions stay
+    f.write("\n".join(lines) + "\n")
+PY
+}
+
+# The home network this computer is on, e.g. 192.168.4.0/24 (empty if it cannot be found)
+lan_subnet() {
+  python3 - <<'PY' 2>/dev/null || true
+import ipaddress, re, subprocess
+dev = re.search(r"dev (\S+)", subprocess.check_output(["ip", "-4", "route", "get", "1.1.1.1"], text=True)).group(1)
+line = subprocess.check_output(["ip", "-4", "-o", "addr", "show", "dev", dev], text=True)
+print(ipaddress.ip_interface(re.search(r"inet (\S+)", line).group(1)).network)
+PY
+}
+
 # Time zone of the nightly reports. Only a zone systemd knows is safe to put in the timer unit.
 report_tz() {
   local tz; tz="$(env_get REPORT_TZ America/Chicago)"

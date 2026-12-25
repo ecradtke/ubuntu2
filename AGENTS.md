@@ -14,6 +14,11 @@ model on the Intel Arc GPU**, and **OpenVINO runs the embedding model on the Int
 | `k13-rss-sync.timer` | runs `rss/sync_freshrss.py` every 5 minutes (FreshRSS -> Postgres -> Qdrant) | - |
 | `k13-reports.timer` | optional (`scripts/install-reports.sh`): runs `reports/run_reports.py` at 00:00 in `REPORT_TZ` (Qdrant -> chat model -> local files + Firestore `eve42`) | - |
 
+**Modes** (`GET/POST /api/mode`, saved in `K13_DATA_DIR/ai_mode`): the GPU does one job at a time. `analysis` serves the portal, reports and
+brief; `openclaw` loads `OPENCLAW_MODEL` with `OPENCLAW_CONTEXT` for OpenClaw on another computer, and `/api/chat` answers 503 with the header
+`X-K13-Mode: openclaw` (nightly reports then exit 75 and retry every 15 minutes). OpenClaw connects to `openvino/openclaw_gateway.py` on
+`OPENCLAW_PORT` (8082): only `/v1/models` and `/v1/chat/completions`, only with `OPENCLAW_API_KEY`, only from `OPENCLAW_ALLOW`.
+
 External: FreshRSS API and PostgreSQL (`fetch42`, `freshrss`) on the NAS; backups go to `DROPIT_DIR`.
 
 ## Hardware topology
@@ -30,7 +35,7 @@ External: FreshRSS API and PostgreSQL (`fetch42`, `freshrss`) on the NAS; backup
 the `scripts/run-*.sh` wrappers that systemd launches read it, so a service restart picks up edits.
 
 ## Rules for agents
-1. **Chat = llama.cpp on the GPU, embeddings = OpenVINO on the NPU.** Keep one API on port 11434; do not add Ollama or containers.
+1. **Chat = llama.cpp on the GPU, embeddings = OpenVINO on the NPU.** Keep one API on port 11434; do not add Ollama or containers. Port 11434 has no password: keep it on 127.0.0.1 and let other computers in only through the OpenClaw gateway.
 2. **Embedding dimension must match the Qdrant collection** (768 for the default `bge-base-en-v1.5`, 384 for `bge-small-en-v1.5`).
 3. **Never put secrets in git.** Credentials live only in `.env`. In `.env`: comments on their own line, no inline `# ...`; quote values with spaces.
 4. systemd units are templates in `systemd/`; `scripts/install.sh --units-only` renders them. Services start via `scripts/run-*.sh`.

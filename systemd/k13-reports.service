@@ -4,9 +4,13 @@ After=network-online.target k13-qdrant.service k13-openvino.service
 Wants=network-online.target
 
 [Service]
-Type=oneshot
+# not oneshot: systemd allows RestartForceExitStatus only for other types
+Type=exec
 User=@USER@
 WorkingDirectory=@REPO@
 ExecStart=/bin/bash @REPO@/scripts/run-reports.sh
 # loading the chat model plus several reports can take a while
-TimeoutStartSec=3h
+RuntimeMaxSec=3h
+# exit code 75 = held because OpenClaw mode is on: try again until the server is back in analysis mode
+RestartForceExitStatus=75
+RestartSec=15min

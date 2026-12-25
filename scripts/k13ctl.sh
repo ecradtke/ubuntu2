@@ -6,6 +6,7 @@
 #   k13ctl.sh sync          run one RSS sync now and wait for it
 #   k13ctl.sh timer {on|off}  turn the 5-minute RSS sync on or off
 #   k13ctl.sh test          wait for the models, then embedding + chat smoke tests
+#   k13ctl.sh mode [analysis|openclaw] [--force]  who gets the GPU: your summaries, or OpenClaw on your laptop
 #   k13ctl.sh mem           memory per process (RAM + GPU buffers), leftover llama-servers, page cache
 #   k13ctl.sh probe         chat answers at several prompt sizes (scripts/chat-probe.sh)
 #   k13ctl.sh brief [args]  daily news brief (dry run unless --post)
@@ -44,7 +45,7 @@ case "${1:-status}" in
     echo
     echo "--- health ---"
     printf 'qdrant : '; curl -fs --max-time 3 "http://127.0.0.1:${QDRANT_PORT}/healthz" || echo "not responding"; echo
-    printf 'openvino: '; curl -fs --max-time 20 "http://127.0.0.1:${OV_PORT}/healthz" | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d["status"], "| chat:", d.get("llm_pipeline"), "on", d.get("llm_hardware"), d.get("current_model"), "ctx", d.get("llm_max_context"), "| embeddings: OpenVINO on", d.get("embed_hardware")); sw=d.get("model_switch") or {}; print("          chat model", sw.get("state"), sw.get("error") or ""); e=d.get("embed_hardware"); e=="NPU" or print("[!] embeddings are not on the NPU (%s): %s" % (e, d.get("embed_error") or d.get("embed_fallback_reason") or "see ./scripts/k13ctl.sh logs openvino"))' 2>/dev/null || echo "not responding yet (starting or loading models: ./scripts/k13ctl.sh logs openvino)"
+    printf 'openvino: '; curl -fs --max-time 20 "http://127.0.0.1:${OV_PORT}/healthz" | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d["status"], "| chat:", d.get("llm_pipeline"), "on", d.get("llm_hardware"), d.get("current_model"), "ctx", d.get("llm_max_context"), "| embeddings: OpenVINO on", d.get("embed_hardware")); print("          mode:", (d.get("mode") or {}).get("mode")); sw=d.get("model_switch") or {}; print("          chat model", sw.get("state"), sw.get("error") or ""); e=d.get("embed_hardware"); e=="NPU" or print("[!] embeddings are not on the NPU (%s): %s" % (e, d.get("embed_error") or d.get("embed_fallback_reason") or "see ./scripts/k13ctl.sh logs openvino"))' 2>/dev/null || echo "not responding yet (starting or loading models: ./scripts/k13ctl.sh logs openvino)"
     ;;
   start|stop|restart)
     act="$1"; target="${2:-}"; [[ -n "$target" ]] || die "usage: $0 $act {qdrant|openvino|web|rss|all}"
@@ -60,6 +61,9 @@ case "${1:-status}" in
   test)
     # waits for the models (first start downloads them), then one embedding + one chat answer
     python3 "$BASE_DIR/openvino/smoke_test.py" --url "http://127.0.0.1:${OV_PORT}" "${@:2}"
+    ;;
+  mode)
+    shift; exec python3 "$BASE_DIR/openvino/mode_ctl.py" --url "http://127.0.0.1:${OV_PORT}" "$@"
     ;;
   mem)
     python3 "$BASE_DIR/openvino/mem_report.py" "$OV_PORT"
@@ -85,5 +89,5 @@ case "${1:-status}" in
   backup)
     case "${2:-}" in k13|postgres) exec "$BASE_DIR/scripts/backup_$2.sh" "${@:3}" ;; *) die "usage: $0 backup {k13|postgres} [--keep N] [--dest DIR]" ;; esac
     ;;
-  *) sed -n 2,13p "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n 2,14p "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac
