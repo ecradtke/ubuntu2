@@ -2,7 +2,7 @@
 # ==============================================================================
 # K13 AI Stack - installer for Ubuntu Desktop (native services, no containers)
 #
-# Usage: ./scripts/install.sh [--units-only] [--upgrade-qdrant] [--skip-qdrant] [--skip-llama] [--keep-embed-model] [--with-share] [--with-backups] [--with-launcher]
+# Usage: ./scripts/install.sh [--units-only] [--upgrade-qdrant] [--skip-qdrant] [--skip-llama] [--keep-embed-model] [--with-share] [--with-backups] [--with-launcher] [--with-reports]
 #   (no flags)        full install: packages, folders, Python envs, Qdrant, systemd units, start services
 #   --units-only      only (re)install the systemd units
 #   --upgrade-qdrant  download the latest Qdrant even if one is installed
@@ -12,16 +12,17 @@
 #   --with-backups    also schedule the nightly backups (cron, 04:00 project+Qdrant, 04:15 PostgreSQL)
 #   --keep-embed-model  do not reset EMBED_MODEL in .env to BGE Base (BAAI/bge-base-en-v1.5)
 #   --with-launcher   also add a "K13 AI Hub" icon to the Ubuntu Desktop app menu that opens the portal
+#   --with-reports    also schedule the nightly batch reports (reports/reports.json) at 00:00
 # Safe to run repeatedly. Run as your normal user; it uses sudo where needed.
 # ==============================================================================
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
 
-UNITS_ONLY=false; UPGRADE_QDRANT=false; SKIP_QDRANT=false; SKIP_LLAMA=false; KEEP_EMBED=false; WITH_SHARE=false; WITH_BACKUPS=false; WITH_LAUNCHER=false
+UNITS_ONLY=false; UPGRADE_QDRANT=false; SKIP_QDRANT=false; SKIP_LLAMA=false; KEEP_EMBED=false; WITH_SHARE=false; WITH_BACKUPS=false; WITH_LAUNCHER=false; WITH_REPORTS=false
 for a in "$@"; do
   case "$a" in
-    --units-only) UNITS_ONLY=true ;; --upgrade-qdrant) UPGRADE_QDRANT=true ;; --skip-qdrant) SKIP_QDRANT=true ;; --skip-llama) SKIP_LLAMA=true ;; --keep-embed-model) KEEP_EMBED=true ;; --with-share) WITH_SHARE=true ;; --with-backups) WITH_BACKUPS=true ;; --with-launcher) WITH_LAUNCHER=true ;;
-    -h|--help) sed -n 2,15p "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --units-only) UNITS_ONLY=true ;; --upgrade-qdrant) UPGRADE_QDRANT=true ;; --skip-qdrant) SKIP_QDRANT=true ;; --skip-llama) SKIP_LLAMA=true ;; --keep-embed-model) KEEP_EMBED=true ;; --with-share) WITH_SHARE=true ;; --with-backups) WITH_BACKUPS=true ;; --with-launcher) WITH_LAUNCHER=true ;; --with-reports) WITH_REPORTS=true ;;
+    -h|--help) sed -n 2,16p "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "Unknown option: $a" ;;
   esac
 done
@@ -60,10 +61,11 @@ grep -qE '^(FRESHRSS_USER|PG_PASS|FRESHRSS_API_PASS)=.*your_' "$ENV_FILE" && \
 
 install_units() {
   log "Installing systemd units..."
-  local f name
+  local f name tz
+  tz="$(report_tz)" || exit 1
   for f in "$BASE_DIR"/systemd/*; do
     name="$(basename "$f")"
-    sed -e "s#@USER@#${USER_NAME}#g" -e "s#@REPO@#${BASE_DIR}#g" "$f" | sudo tee "/etc/systemd/system/$name" >/dev/null
+    sed -e "s#@USER@#${USER_NAME}#g" -e "s#@REPO@#${BASE_DIR}#g" -e "s#@REPORT_TZ@#${tz}#g" "$f" | sudo tee "/etc/systemd/system/$name" >/dev/null
   done
   # clean up units/helpers from the first llama.cpp layout (separate units), if they were ever installed;
   # llama-server now runs inside k13-openvino
@@ -200,6 +202,7 @@ done
 if $WITH_SHARE; then "$BASE_DIR/scripts/setup-share.sh" || warn "Share setup failed; run ./scripts/setup-share.sh again after fixing the error above."; fi
 if $WITH_LAUNCHER; then "$BASE_DIR/scripts/desktop-launcher.sh" || warn "Launcher setup failed; run ./scripts/desktop-launcher.sh again."; fi
 if $WITH_BACKUPS; then "$BASE_DIR/scripts/install-cron.sh" || warn "Backup scheduling failed; run ./scripts/install-cron.sh again."; fi
+if $WITH_REPORTS; then "$BASE_DIR/scripts/install-reports.sh" || warn "Report scheduling failed; run ./scripts/install-reports.sh again."; fi
 echo
 ok "Install finished. Next steps:"
 echo "  - Status:        ./scripts/k13ctl.sh status"
@@ -209,4 +212,5 @@ echo "  - Web portal:    http://localhost:$(env_get WEB_PORT 8501)${LAN_IP:+   (
 $WITH_SHARE   || echo "  - Network share: ./scripts/setup-share.sh      (shares the backup folder over SMB)"
 $WITH_LAUNCHER || echo "  - App menu icon: ./scripts/desktop-launcher.sh  (opens the portal from the Ubuntu Desktop app grid)"
 $WITH_BACKUPS || echo "  - Backups:       ./scripts/install-cron.sh     (nightly 04:00 / 04:15)"
+$WITH_REPORTS || echo "  - Reports:       ./scripts/install-reports.sh  (nightly AI, Minnesota and gas price reports at 00:00)"
 echo "  (Log out and back in once so your shell picks up the render/video groups.)"

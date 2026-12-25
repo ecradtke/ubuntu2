@@ -1,0 +1,14 @@
+[Unit]
+Description=Run the K13 nightly batch reports at 00:00 (@REPORT_TZ@)
+
+[Timer]
+# 00:00 in REPORT_TZ, so "yesterday" is the day that just ended even if this computer's clock is set to UTC.
+# scripts/install-reports.sh --time HH:MM overrides this with a drop-in.
+OnCalendar=*-*-* 00:00:00 @REPORT_TZ@
+AccuracySec=1s
+# if the computer was off or asleep at midnight, run as soon as it is back
+Persistent=true
+Unit=k13-reports.service
+
+[Install]
+WantedBy=timers.target

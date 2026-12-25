@@ -12,6 +12,7 @@ model on the Intel Arc GPU**, and **OpenVINO runs the embedding model on the Int
 | `k13-qdrant.service` | native Qdrant in `/opt/k13/qdrant`, data in `K13_DATA_DIR/qdrant` | `:6333` |
 | `k13-web.service` | Streamlit portal `web/app.py` | `:8501` |
 | `k13-rss-sync.timer` | runs `rss/sync_freshrss.py` every 5 minutes (FreshRSS -> Postgres -> Qdrant) | - |
+| `k13-reports.timer` | optional (`scripts/install-reports.sh`): runs `reports/run_reports.py` at 00:00 in `REPORT_TZ` (Qdrant -> chat model -> local files + Firestore `eve42`) | - |
 
 External: FreshRSS API and PostgreSQL (`fetch42`, `freshrss`) on the NAS; backups go to `DROPIT_DIR`.
 
@@ -24,7 +25,7 @@ External: FreshRSS API and PostgreSQL (`fetch42`, `freshrss`) on the NAS; backup
 - **Intel CPU**: fallback. A chat model not fully offloaded to the GPU is rolled back unless `SWITCH_ALLOW_CPU=on`.
 
 ## Layout
-`openvino/` AI server (embeddings + llama.cpp supervisor, `chat_probe.py`) - `web/` portal - `rss/` sync - `systemd/` unit templates (`@USER@`, `@REPO@`) -
+`openvino/` AI server (embeddings + llama.cpp supervisor, `chat_probe.py`) - `web/` portal - `rss/` sync - `brief/` daily brief - `reports/` nightly batch reports (`reports.json` list, `templates/`) - `systemd/` unit templates (`@USER@`, `@REPO@`, `@REPORT_TZ@`) -
 `scripts/` installer, control, backup scripts - `docs/` guides. Config is a single `.env` parsed (never sourced) by `scripts/_lib.sh`;
 the `scripts/run-*.sh` wrappers that systemd launches read it, so a service restart picks up edits.
 

@@ -6,6 +6,15 @@ unchanged for the portal, the RSS sync and the brief script: Ollama-style /api/c
 /api/embeddings, /api/count_tokens, /api/switch-model, /healthz, plus OpenAI /v1/embeddings.
 """
 import os
+import sys
+import subprocess
+
+# Keep PyTorch out of this process. transformers (used here only for the embedding tokenizer) imports torch whenever
+# it is installed: ~300 MB of RAM for nothing, and a failed `import torch` cannot be retried in the same process.
+# A None entry in sys.modules makes `import torch` raise ImportError and importlib.util.find_spec("torch") return
+# None, so transformers treats torch as not installed (USE_TORCH=0 no longer works in transformers 5). The model
+# export, the one step that needs torch, runs in a child process.
+sys.modules["torch"] = None
 import asyncio
 import time
 import json
@@ -29,6 +38,7 @@ logging.basicConfig(
 logger = logging.getLogger("openvino-server")
 
 import llama_chat  # noqa: E402  (after logging is configured)
+import local_models  # noqa: E402
 from llama_chat import LlamaServer, ThinkFilter  # noqa: E402
 
 # ------------------------------------------------------------------------------
@@ -105,6 +115,7 @@ active_embed_device = "Unknown"
 llm_init_error = None
 embed_init_error = None
 embed_fallback_reason = None
+_embed_retry_at = 0.0
 current_llm_repo = DEFAULT_LLM_REPO
 current_embed_repo = DEFAULT_EMBED_REPO
 model_switch_status: Dict[str, Any] = {"state": "idle", "model": DEFAULT_LLM_REPO, "error": None}
@@ -134,6 +145,29 @@ def check_inference_devices():
     except Exception as e:
         logger.error(f"Error checking OpenVINO devices: {e}")
         return "GPU", "NPU"
+
+
+_EXPORT_CODE = (
+    "import sys\n"
+    "from optimum.intel.openvino import OVModelForFeatureExtraction\n"
+    "repo, out = sys.argv[1], sys.argv[2]\n"
+    "m = OVModelForFeatureExtraction.from_pretrained(repo, export=True, device='CPU')\n"
+    "m.save_pretrained(out)\n"
+)
+
+
+def export_embed_ir(repo: str, out_dir: str) -> None:
+    """Export a Hugging Face embedding model to OpenVINO IR in a separate Python process.
+
+    The export needs PyTorch. In a child process the server never loads torch (~300 MB saved), a failure shows its
+    real cause, and a retry starts clean. HF_TOKEN reaches the child through the environment."""
+    os.makedirs(out_dir, exist_ok=True)
+    r = subprocess.run([sys.executable, "-c", _EXPORT_CODE, repo, out_dir], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=3600)
+    if r.returncode != 0 or not os.path.exists(os.path.join(out_dir, "openvino_model.xml")):
+        lines = [l for l in (r.stderr or r.stdout or "").strip().splitlines() if l.strip()]
+        tail = " | ".join(lines[-3:]) or f"exit code {r.returncode}"
+        raise RuntimeError(f"export subprocess failed: {tail}")
 
 
 def load_embed_model(device: str = "NPU", repo_id: str = None):
@@ -174,14 +208,7 @@ def load_embed_model(device: str = "NPU", repo_id: str = None):
     if not os.path.exists(model_path):
         logger.info(f"Exporting embedding model ({target_repo}) to OpenVINO IR...")
         try:
-            from optimum.intel.openvino import OVModelForFeatureExtraction
-            base_model = OVModelForFeatureExtraction.from_pretrained(
-                target_repo,
-                export=True,
-                device="CPU",
-                token=HF_TOKEN
-            )
-            base_model.save_pretrained(embed_base_dir)
+            export_embed_ir(target_repo, embed_base_dir)
             if embed_tokenizer:
                 embed_tokenizer.save_pretrained(embed_base_dir)
             logger.info(f"[✓] Embedding IR saved to {embed_base_dir}")
@@ -273,10 +300,11 @@ def _update_active_model_metadata():
     """Refresh active_models_metadata to reflect the current chat model."""
     for k in [k for k, v in active_models_metadata.items() if v.get("details", {}).get("format") == "gguf"]:
         del active_models_metadata[k]
-    short = current_llm_repo.split("/")[-1]
+    is_file = current_llm_repo.lower().endswith(".gguf") and os.path.isabs(current_llm_repo)
+    short = os.path.basename(current_llm_repo)[:-5] if is_file else current_llm_repo.split("/")[-1]
+    quant = (local_models._quant_from_name(current_llm_repo) or "?") if is_file else llama_chat._split_id(current_llm_repo)[1]
     entry = {"name": short, "model": short,
-             "details": {"family": "llama.cpp", "quantization_level": llama_chat._split_id(current_llm_repo)[1],
-                         "format": "gguf"}}
+             "details": {"family": "llama.cpp", "quantization_level": quant, "format": "gguf"}}
     for alias in (short, current_llm_repo):
         active_models_metadata[alias] = entry
 
@@ -302,7 +330,7 @@ def _watchdog():
             continue
         try:
             if llama.proc is p and p.poll() is not None:
-                why = f"llama-server stopped unexpectedly (exit code {p.returncode}): {llama.last_error()}"
+                why = f"llama-server stopped unexpectedly (exit code {llama_chat.explain_exit(p.returncode)}): {llama.last_error()}"
                 logger.error(f"[watchdog] {why}. Restarting {current_llm_repo}...")
                 model_switch_status.update(state="loading", model=current_llm_repo, error=None)
                 try:
@@ -399,7 +427,11 @@ def compute_embedding(text: str) -> List[float]:
 
 def _compute_embedding(text: str) -> List[float]:
     global embed_model, embed_tokenizer, active_embed_device, embed_init_error
-    if not embed_model or not embed_tokenizer:
+    global _embed_retry_at
+    if (not embed_model or not embed_tokenizer) and time.time() >= _embed_retry_at:
+        # Retry at most every 2 minutes: the RSS sync asks for thousands of embeddings, and each failed attempt
+        # can mean a model export.
+        _embed_retry_at = time.time() + 120
         logger.warning("Embedding model not ready. Attempting on-demand initialization...")
         try:
             _, embed_dev = check_inference_devices()
@@ -407,6 +439,7 @@ def _compute_embedding(text: str) -> List[float]:
         except Exception as e:
             logger.error(f"On-demand initialization error: {e}")
             embed_init_error = f"On-demand initialization error: {e}"
+        _set_embed_metadata()
 
     if not embed_model or not embed_tokenizer:
         detail_msg = f"Embedding model not initialized: {embed_init_error}" if embed_init_error else "Embedding model not initialized. Check OpenVINO drivers and local model cache."
@@ -587,6 +620,12 @@ def stream_answer(model: str, prompt: str, n_prompt: int, n_new: int, key: str):
     return StreamingResponse(gen(), media_type="application/x-ndjson")
 
 
+def loaded_chat_model() -> str:
+    """The chat model llama-server is actually running, whatever name the client sent in its request. Responses
+    report this in "model" so logs and reports record the real model, not a config default."""
+    return (llama.model_id if llama.alive() and llama.model_id else None) or current_llm_repo
+
+
 def answer_once(prompt: str, n_prompt: int, n_new: int):
     parts = []
     stats = run_generation(prompt, n_prompt, n_new, parts.append, threading.Event())
@@ -600,6 +639,37 @@ def answer_once(prompt: str, n_prompt: int, n_new: int):
 @app.get("/api/models")
 async def get_tags():
     return {"models": list({id(v): v for v in active_models_metadata.values()}.values())}
+
+
+def _local_models_report() -> Dict[str, Any]:
+    known_chat = [current_llm_repo, DEFAULT_LLM_REPO, model_switch_status.get("model") or "", *llama_chat.CHAT_MODELS]
+    known_embed = [current_embed_repo, DEFAULT_EMBED_REPO, "BAAI/bge-base-en-v1.5", "BAAI/bge-small-en-v1.5"]
+    rep = local_models.scan_all(llama_chat.LLAMA_MODELS_DIR, MODELS_DIR, known_chat, known_embed,
+                                llama_chat.local_dir_for, llama_chat._pick_files)
+    cur_llm_path = None
+    if llama.alive() and getattr(llama, "model_path", None):
+        cur_llm_path = os.path.normcase(os.path.abspath(llama.model_path))
+    embed_folder = current_embed_repo.split("/")[-1].lower()
+    for m in rep["models"]:
+        if m["kind"] == "chat":
+            m["active"] = bool(m["switch_id"]) and (
+                m["switch_id"] == current_llm_repo or os.path.normcase(os.path.abspath(m["path"])) == cur_llm_path)
+            m["context"] = llama_chat.context_for(m["switch_id"]) if m["switch_id"] else None
+        elif m["kind"] == "embedding":
+            # the loaded embedding model is the OpenVINO IR copy, not the HF-cache source files
+            m["active"] = m["format"] == "OpenVINO IR" and bool(m["switch_id"]) and (
+                m["switch_id"] == current_embed_repo or os.path.basename(m["path"]).lower() == embed_folder)
+        else:
+            m["active"] = False
+    rep.update(current_chat_model=current_llm_repo, current_embed_model=current_embed_repo)
+    return rep
+
+
+@app.get("/api/local-models")
+async def local_models_list():
+    """Every model downloaded on this computer (GGUF folders, HF cache, llama.cpp cache, OpenVINO IR folder),
+    with size, type, quantization, the id to switch to it and which ones are active."""
+    return await asyncio.to_thread(_local_models_report)
 
 
 @app.get("/api/version")
@@ -645,7 +715,7 @@ async def health():
     return {
         "status": status_str,
         "llm_hardware": llama.device if chat_ok else "Unknown",
-        "embed_hardware": active_embed_device,
+        "embed_hardware": active_embed_device if embed_model is not None else "not loaded",
         "llm_loaded": chat_ok,
         "embed_loaded": embed_model is not None,
         "available_devices": detected_devices,
@@ -865,7 +935,7 @@ async def switch_embed_model_status():
         "switch_status": embed_switch_status,
         "current_model": current_embed_repo,
         "embed_loaded": embed_model is not None,
-        "embed_hardware": active_embed_device,
+        "embed_hardware": active_embed_device if embed_model is not None else "not loaded",
     }
 
 @app.post("/api/embeddings")
@@ -901,9 +971,10 @@ async def ollama_chat(req: OllamaChatRequest):
     msgs = [{"role": m.role, "content": m.content} for m in req.messages]
     prompt, n_prompt, n_new = await asyncio.to_thread(prepare, msgs)
     if req.stream:
-        return stream_answer(req.model, prompt, n_prompt, n_new, "message")
+        return stream_answer(loaded_chat_model(), prompt, n_prompt, n_new, "message")
+    model = loaded_chat_model()
     text, stats = await asyncio.to_thread(answer_once, prompt, n_prompt, n_new)
-    return {"model": req.model, "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    return {"model": model, "requested_model": req.model, "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "message": {"role": "assistant", "content": text}, "done": True, **stats}
 
 
@@ -913,9 +984,10 @@ async def ollama_generate(req: OllamaGenerateRequest):
     msgs = ([{"role": "system", "content": req.system}] if req.system else []) + [{"role": "user", "content": req.prompt}]
     prompt, n_prompt, n_new = await asyncio.to_thread(prepare, msgs)
     if req.stream:
-        return stream_answer(req.model, prompt, n_prompt, n_new, "response")
+        return stream_answer(loaded_chat_model(), prompt, n_prompt, n_new, "response")
+    model = loaded_chat_model()
     text, stats = await asyncio.to_thread(answer_once, prompt, n_prompt, n_new)
-    return {"model": req.model, "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    return {"model": model, "requested_model": req.model, "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "response": text, "done": True, **stats}
 
 
@@ -934,7 +1006,7 @@ async def ollama_embed(req: OllamaEmbedRequest):
         inputs = [inputs]
     
     results = await asyncio.to_thread(lambda: [compute_embedding(t) for t in inputs])
-    return {"embeddings": results}
+    return {"model": current_embed_repo, "embeddings": results}
 
 @app.post("/v1/embeddings")
 async def openai_embeddings(req: OpenAIEmbeddingRequest):
@@ -950,7 +1022,7 @@ async def openai_embeddings(req: OpenAIEmbeddingRequest):
     return {
         "object": "list",
         "data": data,
-        "model": req.model,
+        "model": current_embed_repo,
         "usage": {"prompt_tokens": 0, "total_tokens": 0}
     }
 

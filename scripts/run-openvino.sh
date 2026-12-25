@@ -16,6 +16,7 @@ if [[ -n "$LSETUP" ]]; then [[ -f "$LSETUP" ]] || die "LLAMA_SETUPVARS not found
 export CHAT_MODEL="$(env_get CHAT_MODEL Qwen/Qwen3-8B-GGUF:Q4_K_M)"
 export LLAMA_SERVER_BIN="$(env_get LLAMA_SERVER_BIN /opt/k13/llama.cpp/build/bin/llama-server)"
 export LLAMA_MODELS_DIR="$(env_get LLAMA_MODELS_DIR "$K13_DATA_DIR/gguf")"
+export EXTRA_MODEL_DIRS="$(env_get EXTRA_MODEL_DIRS)"
 export LLAMA_PORT="$(env_get LLAMA_PORT 8081)" LLAMA_EXTRA_ARGS="$(env_get LLAMA_EXTRA_ARGS)"
 export EMBED_MODEL="$(env_get EMBED_MODEL BAAI/bge-base-en-v1.5)"
 export EMBED_DEVICE="$(env_get EMBED_DEVICE NPU)"

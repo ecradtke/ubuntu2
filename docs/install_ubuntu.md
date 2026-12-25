@@ -70,6 +70,10 @@ into `/var/lib/k13/gguf`. It can take 10 to 20 minutes:
   model and its context size. llama-server reserves the whole KV cache when it starts, so a model that does not fit in memory fails at load time and
   the previous model is restored (no garbage answers half-way through a long prompt). Per-model context caps live in `CHAT_MODELS` in
   `openvino/llama_chat.py`; `/healthz` reports the active one as `llm_max_context` and the portal fits the Prompt Token Allowance to it.
+- **Downloaded models** (Model Switcher tab, `GET /api/local-models`): lists every model on disk with type, size, quantization, context
+  and path: the GGUF folder (`LLAMA_MODELS_DIR`), your own folders in `EXTRA_MODEL_DIRS` (`;`-separated), the Hugging Face cache, the
+  llama.cpp cache and the OpenVINO IR folder. Drop a `.gguf` into `/var/lib/k13/gguf`, press *Rescan folders*, and switch to it
+  (unlisted models run with up to a 16K context).
 - The RSS sync first runs 2 minutes after boot, then every 5 minutes: `./scripts/k13ctl.sh logs rss`.
 
 ## 4. Backups and the network share
@@ -91,6 +95,18 @@ Or step by step:
 - **Backups live on this computer's disk**, so also copy them elsewhere now and then.
 - Downloaded models and the vector data folder are not in the project backup (models re-download; Qdrant is covered by its snapshot).
 
+## 4a. Nightly reports
+`reports/reports.json` lists the reports (AI headlines, Minnesota headlines, gas prices). To schedule them at 00:00 in `REPORT_TZ`:
+```bash
+sudo snap install google-cloud-cli --classic        # once, for Firestore
+gcloud auth application-default login               # as the user that ran install.sh; add --no-launch-browser over SSH
+./scripts/k13ctl.sh reports --groups                # categories in Qdrant
+./scripts/k13ctl.sh reports --dry-run               # articles each report would use; nothing saved
+./scripts/install-reports.sh                        # --time HH:MM / --remove
+```
+Reports are saved in `/var/lib/k13/reports/<date>/` and in Firestore (`eve42`, collection `k13_reports`). For local files only, set
+`FIRESTORE_ENABLED=off`. How to add a report or edit the template: [reports/README.md](../reports/README.md).
+
 ## 4b. Ubuntu Desktop notes
 - **Sleep stops everything.** By default Ubuntu Desktop suspends after a while on battery or when idle, and the services (and the 5-minute RSS sync) pause with it.
   If this computer should act like an always-on server, turn off automatic suspend in **Settings > Power**, or block sleep entirely:
@@ -109,6 +125,10 @@ Or step by step:
 | Status / test | `./scripts/k13ctl.sh status` / `test` |
 | Restart one service | `./scripts/k13ctl.sh restart openvino` (`qdrant`, `openvino`, `web`, `rss`, `all`) |
 | Logs | `./scripts/k13ctl.sh logs openvino` (or `journalctl -fu k13-openvino`) |
+| Sync RSS now | `./scripts/k13ctl.sh sync` (skipped if a sync is already running on this or another computer) |
+| Pause / resume the 5-minute sync | `./scripts/k13ctl.sh timer off` / `on` |
+| Nightly reports | `./scripts/k13ctl.sh reports --dry-run` / `reports` / `logs reports` |
+| Run llama-server alone for OpenClaw | `./scripts/start-llama.sh` |
 | After editing `.env` | `./scripts/k13ctl.sh restart all` |
 | Update code | `./scripts/update.sh` |
 | Upgrade Qdrant | `./scripts/install.sh --upgrade-qdrant` |
