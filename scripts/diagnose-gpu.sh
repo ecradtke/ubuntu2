@@ -71,7 +71,10 @@ LBIN="$(env_get LLAMA_SERVER_BIN /opt/k13/llama.cpp/build/bin/llama-server)"
 if [[ -x "$LBIN" ]]; then
   echo "binary: $LBIN   build: $(cat /opt/k13/llama.cpp/K13_BUILD 2>/dev/null || echo '?')"
   echo "built with: $(grep -hoE '^GGML_(VULKAN|SYCL):BOOL=[A-Z]+' /opt/k13/llama.cpp/build/CMakeCache.txt 2>/dev/null | tr '\n' ' ')"
-  echo "devices llama.cpp sees:"; "$LBIN" --list-devices 2>&1 | tail -n 6
+  echo "version:"; "$LBIN" --version 2>&1 | tail -n 3
+  echo "devices llama.cpp sees:"; "$LBIN" --list-devices 2>&1 | tail -n 8; echo "    (exit code ${PIPESTATUS[0]}; above 128 = crashed)"
+  LLOG="$BASE_DIR/logs/llama-server.log"
+  [[ -f "$LLOG" ]] && { echo "last lines of $LLOG:"; tail -n 15 "$LLOG" | sed 's/^/    /'; }
 else
   echo "[!] llama-server not found at $LBIN: run ./scripts/install-llama.sh"
 fi

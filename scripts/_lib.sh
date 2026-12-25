@@ -25,6 +25,13 @@ load_k13_env() {
   export K13_DATA_DIR OV_MODELS_DIR OV_HOST OV_PORT QDRANT_PORT
 }
 
+# Time zone of the nightly reports. Only a zone systemd knows is safe to put in the timer unit.
+report_tz() {
+  local tz; tz="$(env_get REPORT_TZ America/Chicago)"
+  [[ "$tz" =~ ^[A-Za-z0-9_+/-]+$ && -f "/usr/share/zoneinfo/$tz" ]] || die "REPORT_TZ in .env is not a known time zone: $tz (list: timedatectl list-timezones)"
+  printf '%s' "$tz"
+}
+
 log()  { printf '[*] %s\n' "$*"; }
 ok()   { printf '[+] %s\n' "$*"; }
 warn() { printf '[!] %s\n' "$*" >&2; }
