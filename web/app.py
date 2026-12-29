@@ -190,6 +190,18 @@ def clean_url(raw_url: str) -> str:
     return raw_url
 
 
+def format_pub_date(raw) -> str:
+    """Display text for a stored date: epoch seconds (Qdrant) become "Dec 29, 2026", text is kept, 0/None is ""."""
+    if isinstance(raw, (int, float)):
+        if raw <= 0:
+            return ""
+        try:
+            return datetime.fromtimestamp(raw, tz=timezone.utc).strftime("%b %d, %Y")
+        except (ValueError, OverflowError, OSError):
+            pass
+    return str(raw) if raw else ""
+
+
 def trim_excerpt(text: str, limit: int = EXCERPT_MAX_CHARS) -> str:
     if len(text) <= limit:
         return text
@@ -868,12 +880,12 @@ for _i, msg in enumerate(st.session_state.messages):
                 for s in msg["sources"]:
                     title = s.get("title", "Source Excerpt")
                     url = s.get("url", "")
-                    date = s.get("date", "")
+                    date = format_pub_date(s.get("date", ""))
                     feed = s.get("feed", "")
                     header = f"**[{title}]({url})**" if url else f"**{title}**"
                     meta_tags = []
                     if feed:
-                        meta_tags.append(feed)
+                        meta_tags.append(str(feed))
                     if date:
                         meta_tags.append(date)
                     if meta_tags:
@@ -936,7 +948,7 @@ if active_query:
                                 exact_docs.append(t)
                                 exact_meta.append({
                                     "title": p.get("title", "Exact Match"),
-                                    "date": p.get("published_at", ""),
+                                    "date": format_pub_date(p.get("published_at")),
                                     "url": p.get("url", exact_url),
                                     "feed": p.get("feed", "Exact URL Match")
                                 })
@@ -1003,18 +1015,9 @@ if active_query:
                     text = payload.get("text", payload.get("text_snippet", payload.get("summary", "")))
                     if text:
                         retrieved_docs.append(text)
-                        raw_pub = payload.get("published_at", "")
-                        if isinstance(raw_pub, (int, float)) and raw_pub > 0:
-                            try:
-                                from datetime import datetime, timezone
-                                pub_date = datetime.fromtimestamp(raw_pub, tz=timezone.utc).strftime("%b %d, %Y")
-                            except Exception:
-                                pub_date = str(raw_pub)
-                        else:
-                            pub_date = str(raw_pub) if raw_pub else ""
                         retrieved_meta.append({
                             "title": payload.get("title", f"Record {pt.id}"),
-                            "date": pub_date,
+                            "date": format_pub_date(payload.get("published_at")),
                             "url": payload.get("url", ""),
                             "feed": payload.get("feed", payload.get("filename", "Qdrant Index"))
                         })
@@ -1044,13 +1047,13 @@ if active_query:
             with st.expander(f"🔍 Retrieved {len(retrieved_docs)} Context Excerpts", expanded=False):
                 for idx, (doc, meta) in enumerate(zip(retrieved_docs, retrieved_meta)):
                     title = meta.get("title", meta.get("source", f"Excerpt {idx+1}"))
-                    timestamp = meta.get("date", meta.get("published", ""))
+                    timestamp = format_pub_date(meta.get("date", meta.get("published", "")))
                     url = meta.get("url", "")
                     feed = meta.get("feed", "")
                     header = f"**[{title}]({url})**" if url else f"**{title}**"
                     meta_tags = []
                     if feed:
-                        meta_tags.append(feed)
+                        meta_tags.append(str(feed))
                     if timestamp:
                         meta_tags.append(timestamp)
                     if meta_tags:
