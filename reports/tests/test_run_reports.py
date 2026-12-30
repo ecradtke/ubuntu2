@@ -143,16 +143,38 @@ def test_template_retries_once_then_falls_back(qdrant, tmp_path):
     assert "Big AI news [[2]](https://x/2)" in md and "## Sources" in md
 
 
-def test_gas_report_is_unchanged(qdrant, tmp_path):
-    assert "template" not in next(r for r in rr.load_reports() if r["id"] == "gas_prices")
-    md, sent = _run(qdrant, tmp_path, "gas_prices", ["<think>x</think>Public Sentiment: calm [2]"])
-    assert "cite the article numbers" in sent[0][1]["content"] and '"items"' not in sent[0][1]["content"]
-    assert md.startswith("# I've got gas!") and "calm [[2]](https://x/2)" in md and "## Sources" in md
+GAS_HEADINGS = ["Public Sentiment", "News Narrative", "Price Changes"]
+GAS_EXPECTED = ("Gas Prices: A 3 Topic Synopsis\n\nPublic Sentiment\nCalm.\n\nNews Narrative\nSupply.\n\n"
+                "Price Changes\nDown 3 cents.\n")
+
+
+def _gas_answer(*pairs):
+    return json.dumps({"items": [{"headline": h, "summary": s} for h, s in pairs]})
+
+
+def test_gas_report_follows_template(qdrant, tmp_path):
+    # wrong order, case, an added colon and an extra section: the report still has Eric's layout
+    answer = _gas_answer(("Price changes:", "Down 3 cents. [1]"), ("PUBLIC SENTIMENT", "Calm."),
+                         ("News Narrative", "Supply."), ("Outlook", "Extra."))
+    md, sent = _run(qdrant, tmp_path, "gas_prices", [answer])
+    assert md == GAS_EXPECTED and len(sent) == 1
+    assert all(f'"headline": "{h}"' in sent[0][1]["content"] for h in GAS_HEADINGS)
+    rec = json.loads((tmp_path / "2026-12-02" / "gas_prices.json").read_text(encoding="utf-8"))
+    assert rec["title"] == "Gas Prices: A 3 Topic Synopsis" and rec["template"] == "topics" and rec["sources"]
+    assert [i["headline"] for i in rec["items"]] == GAS_HEADINGS
+
+
+def test_gas_report_retries_when_a_topic_is_missing(qdrant, tmp_path):
+    full = _gas_answer(*zip(GAS_HEADINGS, ["Calm.", "Supply.", "Down 3 cents."]))
+    md, sent = _run(qdrant, tmp_path, "gas_prices", [_gas_answer(("Public Sentiment", "Calm.")), full])
+    assert md == GAS_EXPECTED and len(sent) == 2
+    assert "Price Changes" in sent[1][-1]["content"]
 
 
 def test_gas_report_config():
     r = next(r for r in rr.load_reports() if r["id"] == "gas_prices")
-    assert r["title"] == "I've got gas!" and r["keywords"] == ["gas", "prices"] and not r.get("group")
+    assert r["keywords"] == ["gas", "prices"] and not r.get("group")
+    assert r["template"] == "topics" and r["headings"] == GAS_HEADINGS
     assert r["prompt"].startswith("Build me a 3 topic synopsis of the messages being stated by these feeds about gas prices.")
 
 
