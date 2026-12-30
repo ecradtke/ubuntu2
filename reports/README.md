@@ -15,7 +15,7 @@ For each report it:
 Add an object to the `reports` list:
 
 Current reports: `ai_headlines` (group `TechNews`), `mn_headlines` (group `Minnesota`) and `gas_prices`
-("I've got gas!", every group, articles that mention both `gas` and `prices`).
+("Gas Prices: A 3 Topic Synopsis", every group, articles that mention both `gas` and `prices`).
 
 | Key | Required | Meaning |
 |---|---|---|
@@ -31,7 +31,8 @@ Current reports: `ai_headlines` (group `TechNews`), `mn_headlines` (group `Minne
 | `chars_per_article` | | Characters of each article sent to the model, default 600 |
 | `search_query` | | Text used to rank articles when there are too many (default: the prompt) |
 | `format` | | Extra formatting instructions appended to the prompt |
-| `template` | | Name of a file in `reports/templates` (without `.txt.j2`). The model returns headline + summary items as JSON (checked with Pydantic) and the report is laid out by that Jinja2 file instead of the default Markdown. Used by `ai_headlines` and `mn_headlines` (`headlines`) |
+| `template` | | Name of a file in `reports/templates` (without `.txt.j2`). The model returns headline + summary items as JSON (checked with Pydantic) and the report is laid out by that Jinja2 file instead of the default Markdown. Used by `ai_headlines` and `mn_headlines` (`headlines`) and `gas_prices` (`topics`) |
+| `headings` | | With `template`: the exact section headings, in order. The model writes one summary for each; an answer that misses one is asked for again |
 | `enabled` | | `false` skips it in the nightly run |
 
 ## Templates
@@ -45,10 +46,25 @@ Headline2
 Summary
 ```
 
-Edit that file to change the layout; each item has `item.headline` and `item.summary`. The `.md` file then holds
+`templates/topics.txt.j2` lays out the gas report with the report's `title` and its fixed `headings`:
+
+```
+Gas Prices: A 3 Topic Synopsis
+
+Public Sentiment
+Summary
+
+News Narrative
+Summary
+
+Price Changes
+Summary
+```
+
+Edit these files to change the layout; each item has `item.headline` and `item.summary`. The `.md` file then holds
 exactly that text, and the `.json` file and Firestore keep the `items` and `sources` lists. If the model's answer
 is not valid JSON, it is asked once more, and after that the report is saved in the default format.
-Reports without `template` (the gas report) are not affected.
+Reports without `template` use the default Markdown format, with inline citations and a source list.
 
 ## Commands
 ```

@@ -209,6 +209,26 @@ TEMPLATE_INSTRUCTIONS = (
     '{"items": [{"headline": "...", "summary": "..."}]}\n'
     "One item per story the request asks for. headline: one short line. summary: one to three plain sentences. "
     "No article numbers, citations, URLs, Markdown or numbering in the text.")
+# With "headings" in the report, the sections are fixed and the model only writes the summaries.
+HEADINGS_INSTRUCTIONS = (
+    "Answer the request using ONLY these articles. Neutral, factual tone; keep figures, names and dates exact.\n"
+    "Return ONLY a JSON object, with no other text, in exactly this shape:\n"
+    "{shape}\n"
+    "Keep these headlines exactly as written, in this order, one item each. summary: two to four plain sentences "
+    "on that topic; if the articles say nothing about it, say so in one sentence. "
+    "No article numbers, citations, URLs, Markdown or numbering in the text.")
+
+
+def items_shape(report: dict) -> str:
+    """The JSON the model must return, with the report's fixed headings filled in if it has any."""
+    return json.dumps({"items": [{"headline": h, "summary": "..."} for h in report.get("headings") or ["..."]]},
+                      ensure_ascii=False)
+
+
+def template_instructions(report: dict) -> str:
+    if report.get("headings"):
+        return HEADINGS_INSTRUCTIONS.replace("{shape}", items_shape(report))
+    return TEMPLATE_INSTRUCTIONS
 
 
 def _one_line(v: str) -> str:
@@ -236,8 +256,9 @@ def _models():
     return Brief
 
 
-def parse_items(text: str) -> list[dict] | None:
-    """The model's JSON answer as [{'headline', 'summary'}], or None if it is not valid."""
+def parse_items(text: str, headings: list[str] | None = None) -> list[dict] | None:
+    """The model's JSON answer as [{'headline', 'summary'}], or None if it is not valid. With headings, exactly
+    those sections are returned, in that order; a missing one makes the answer invalid."""
     from pydantic import ValidationError
     t = strip_thinking(text)
     t = re.sub(r"^```(?:json)?\s*|\s*```$", "", t.strip())
@@ -246,9 +267,19 @@ def parse_items(text: str) -> list[dict] | None:
     elif "{" in t:
         t = t[t.index("{"): t.rindex("}") + 1]
     try:
-        return [i.model_dump() for i in _models().model_validate_json(t).items]
+        items = [i.model_dump() for i in _models().model_validate_json(t).items]
     except (ValidationError, ValueError):
         return None
+    if not headings:
+        return items
+
+    def key(h: str) -> str:
+        return h.strip().rstrip(":").strip().casefold()
+
+    found = {key(i["headline"]): i["summary"] for i in items}
+    if any(key(h) not in found for h in headings):
+        return None
+    return [{"headline": h, "summary": found[key(h)]} for h in headings]
 
 
 def render_template(name: str, items: list[dict], **extra) -> str:
@@ -274,7 +305,7 @@ def build_prompt(report: dict, arts: list[dict], tz, label: str) -> str:
         f"\"Yesterday\" means {label} ({tz.key}). Here are the {len(arts)} articles published that day"
         f"{' in the ' + report['group'] + ' category' if report.get('group') else ''}"
         f"{' that mention ' + ', '.join(repr(k) for k in report['keywords']) if report.get('keywords') else ''}, numbered:\n\n{ctx}\n\n"
-        + (TEMPLATE_INSTRUCTIONS if report.get("template") else
+        + (template_instructions(report) if report.get("template") else
         "Answer the request using ONLY these articles. Neutral, factual tone; keep figures, names and dates exact.\n"
         "After each statement, cite the article numbers it came from, like [2] or [1][4].\n"
         "Do not write a sources list or URLs (they are added for you). If the articles do not support the "
@@ -429,13 +460,13 @@ def run_report(report, env, q, coll, tz, args, fs, requests) -> bool:
     body = strip_thinking(resp["message"]["content"])
     items = None
     if report.get("template"):
-        items = parse_items(body)
+        items = parse_items(body, report.get("headings"))
         if items is None:  # one retry, showing the model its own answer
             print("  answer was not valid JSON items; asking once more")
             resp = chat(messages + [{"role": "assistant", "content": body}, {"role": "user", "content":
-                        'That was not valid. Reply with ONLY the JSON object {"items": [{"headline": "...", "summary": "..."}]}.'}])
+                        f"That was not valid. Reply with ONLY the JSON object {items_shape(report)}."}])
             body = strip_thinking(resp["message"]["content"])
-            items = parse_items(body)
+            items = parse_items(body, report.get("headings"))
         if items is None:
             print(f"  [!] still not valid JSON items; saving the plain answer without the {report['template']!r} template")
     took = round(time.time() - t0, 1)
