@@ -24,6 +24,8 @@ export LLM_THINKING="$(env_get LLM_THINKING off)" MAX_NEW_TOKENS="$(env_get MAX_
 export SWITCH_ALLOW_CPU="$(env_get SWITCH_ALLOW_CPU off)"
 # OpenClaw mode: its model and context, and the key-protected port (closed while OPENCLAW_API_KEY is empty)
 export OPENCLAW_MODEL="$(env_get OPENCLAW_MODEL)" OPENCLAW_CONTEXT="$(env_get OPENCLAW_CONTEXT 65536)"
+# Code mode (VS Code) uses the same port and key
+export CODE_MODEL="$(env_get CODE_MODEL)" CODE_CONTEXT="$(env_get CODE_CONTEXT 65536)"
 export OPENCLAW_API_KEY="$(env_get OPENCLAW_API_KEY)" OPENCLAW_ALLOW="$(env_get OPENCLAW_ALLOW)"
 export OPENCLAW_HOST="$(env_get OPENCLAW_HOST 0.0.0.0)" OPENCLAW_PORT="$(env_get OPENCLAW_PORT 8082)"
 export AI_MODE_FILE="$K13_DATA_DIR/ai_mode"

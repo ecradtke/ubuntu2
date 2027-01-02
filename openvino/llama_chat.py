@@ -19,7 +19,7 @@ import signal
 import subprocess
 import threading
 import time
-from typing import Callable, Dict, Iterator, List, Optional
+from typing import Callable, Dict, Iterator, List, NamedTuple, Optional
 
 import requests
 
@@ -77,10 +77,25 @@ CHAT_MODELS: Dict[str, int] = {
 }
 UNLISTED_MODEL_CTX = 16_384
 
-# OpenClaw mode (server.py): one model with a longer context, because agents send long system prompts and tool lists.
-OPENCLAW_MODEL = (os.getenv("OPENCLAW_MODEL") or "").strip() or "unsloth/Qwen3.5-9B-GGUF:Q4_K_M"
-OPENCLAW_ALIAS = "local-llm"   # the model id OpenClaw asks for, whatever model is loaded
-OPENCLAW_CONTEXT = int(os.getenv("OPENCLAW_CONTEXT") or "65536")
+
+class AgentMode(NamedTuple):
+    """A mode that gives the GPU to an agent on another computer (server.py, openclaw_gateway.py)."""
+    title: str
+    model: str
+    context: int     # longer than for summaries, because agents send long system prompts and tool lists
+    alias: str       # the model id the client asks for, whatever model is loaded; it also tells the clients apart
+    setup: str       # the script that prints the client's settings
+
+
+def _agent_mode(title: str, prefix: str, alias: str, setup: str) -> AgentMode:
+    return AgentMode(title, (os.getenv(f"{prefix}_MODEL") or "").strip() or "unsloth/Qwen3.5-9B-GGUF:Q4_K_M",
+                     int(os.getenv(f"{prefix}_CONTEXT") or "65536"), alias, setup)
+
+
+AGENT_MODES: Dict[str, AgentMode] = {
+    "openclaw": _agent_mode("OpenClaw", "OPENCLAW", "local-llm", "./scripts/setup-openclaw.sh"),
+    "code": _agent_mode("Code", "CODE", "local-code", "./scripts/setup-vscode.sh"),
+}
 
 
 def context_for(model_id: str) -> int:

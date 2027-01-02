@@ -6,7 +6,7 @@
 #   k13ctl.sh sync          run one RSS sync now and wait for it
 #   k13ctl.sh timer {on|off}  turn the 5-minute RSS sync on or off
 #   k13ctl.sh test          wait for the models, then embedding + chat smoke tests
-#   k13ctl.sh mode [analysis|openclaw] [--force]  who gets the GPU: your summaries, or OpenClaw on your laptop
+#   k13ctl.sh mode [analysis|openclaw|code] [--force]  who gets the GPU: your summaries, OpenClaw, or VS Code
 #   k13ctl.sh mem           memory per process (RAM + GPU buffers), leftover llama-servers, page cache
 #   k13ctl.sh probe         chat answers at several prompt sizes (scripts/chat-probe.sh)
 #   k13ctl.sh brief [args]  daily news brief (dry run unless --post)

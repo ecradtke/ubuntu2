@@ -205,7 +205,7 @@ def test_ranking_stays_inside_keyword_matches(qdrant):
     assert len(chosen) == 1 and "included" in chosen[0]["title"]
 
 
-# ---------------------------------------------------------------- held by OpenClaw mode
+# ---------------------------------------------------------------- held by OpenClaw / Code mode
 def test_reports_are_held_and_caught_up(qdrant, tmp_path, monkeypatch):
     """Two nights in OpenClaw mode, then back to analysis: both days are written, once each."""
     import qdrant_client
@@ -215,7 +215,7 @@ def test_reports_are_held_and_caught_up(qdrant, tmp_path, monkeypatch):
     done = []
 
     class HeldResp(FakeResp):
-        status_code, headers, text = 503, {"X-K13-Mode": "openclaw"}, "held"
+        status_code, headers, text = 503, {"X-K13-Mode": "code"}, "held"
 
     def post(url, json, timeout):
         return HeldResp({}) if state["openclaw"] else FakeResp({"model": "fake", "message": {"content": "body"}})

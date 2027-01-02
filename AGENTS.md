@@ -15,8 +15,8 @@ model on the Intel Arc GPU**, and **OpenVINO runs the embedding model on the Int
 | `k13-reports.timer` | optional (`scripts/install-reports.sh`): runs `reports/run_reports.py` at 00:00 in `REPORT_TZ` (Qdrant -> chat model -> local files + Firestore `eve42`) | - |
 
 **Modes** (`GET/POST /api/mode`, saved in `K13_DATA_DIR/ai_mode`): the GPU does one job at a time. `analysis` serves the portal, reports and
-brief; `openclaw` loads `OPENCLAW_MODEL` with `OPENCLAW_CONTEXT` for OpenClaw on another computer, and `/api/chat` answers 503 with the header
-`X-K13-Mode: openclaw` (nightly reports then exit 75 and retry every 15 minutes). OpenClaw connects to `openvino/openclaw_gateway.py` on
+brief; `openclaw` loads `OPENCLAW_MODEL` with `OPENCLAW_CONTEXT` for OpenClaw on another computer, `code` loads `CODE_MODEL` with `CODE_CONTEXT` for VS Code
+(`AGENT_MODES` in `openvino/llama_chat.py`). In both, `/api/chat` answers 503 with the header `X-K13-Mode: <mode>` (nightly reports then exit 75 and retry every 15 minutes). OpenClaw (model id `local-llm`) and VS Code (`local-code`) connect to `openvino/openclaw_gateway.py` on
 `OPENCLAW_PORT` (8082): only `/v1/models` and `/v1/chat/completions`, only with `OPENCLAW_API_KEY`, only from `OPENCLAW_ALLOW`.
 
 External: FreshRSS API and PostgreSQL (`fetch42`, `freshrss`) on the NAS; backups go to `DROPIT_DIR`.

@@ -7,20 +7,22 @@
 #   --subnet     network (or single address, x.x.x.x/32) that may connect; default: the network this computer is on
 #   --new-key    replace the API key (the old one stops working)
 #   --show       print the laptop's settings again, change nothing
-#   --remove     delete the key and close the port
-# Then choose who gets the GPU: ./scripts/k13ctl.sh mode openclaw | analysis
+#   --remove     delete the key and close the port (for OpenClaw and VS Code)
+#   --vscode     print the settings for VS Code instead (./scripts/setup-vscode.sh does this)
+# Then choose who gets the GPU: ./scripts/k13ctl.sh mode openclaw | code | analysis
 # The connection is plain http, so use it on your home network only. Never forward this port on your router.
 # ==============================================================================
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
-SUBNET=""; NEW_KEY=false; SHOW=false; REMOVE=false
+SUBNET=""; NEW_KEY=false; SHOW=false; REMOVE=false; VSCODE=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --subnet)  SUBNET="${2:?--subnet needs a network such as 192.168.4.0/24}"; shift 2 ;;
     --new-key) NEW_KEY=true; shift ;;
     --show)    SHOW=true; shift ;;
     --remove)  REMOVE=true; shift ;;
-    -h|--help) sed -n 3,12p "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --vscode)  VSCODE=true; shift ;;
+    -h|--help) sed -n 3,13p "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "Unknown option: $1" ;;
   esac
 done
@@ -31,12 +33,12 @@ ufw_active() { command -v ufw >/dev/null && sudo ufw status 2>/dev/null | grep -
 
 if $REMOVE; then
   OLD="$(env_get OPENCLAW_ALLOW)"
-  curl -fs --max-time 5 "http://127.0.0.1:$(env_get OV_PORT 11434)/api/mode" 2>/dev/null | grep -q '"mode":"openclaw"' \
-    && warn "OpenClaw mode was on; the server returns to analysis mode."
+  curl -fs --max-time 5 "http://127.0.0.1:$(env_get OV_PORT 11434)/api/mode" 2>/dev/null | grep -qE '"mode":"(openclaw|code)"' \
+    && warn "OpenClaw or Code mode was on; the server returns to analysis mode."
   env_set OPENCLAW_API_KEY ""; env_set OPENCLAW_ALLOW ""
   if [[ -n "$OLD" ]] && ufw_active; then sudo ufw delete allow from "$OLD" to any port "$PORT" proto tcp >/dev/null || true; fi
   sudo systemctl restart k13-openvino.service
-  ok "OpenClaw access removed: the key is deleted and port $PORT is closed."
+  ok "OpenClaw and VS Code access removed: the key is deleted and port $PORT is closed."
   exit 0
 fi
 
@@ -63,6 +65,40 @@ else
 fi
 
 IP="$(ip -4 route get 1.1.1.1 2>/dev/null | grep -oP 'src \K\S+' || true)"; IP="${IP:-SERVER-IP}"
+if $VSCODE; then
+  cat <<TXT
+
+=== On the computer with VS Code ===
+1. Install the extension "Kilo Code" (kilocode.Kilo-Code). Skip its sign-in: this setup needs no account.
+2. Save this as ~/.config/kilo/kilo.jsonc (Windows: C:\\Users\\<you>\\.config\\kilo\\kilo.jsonc), then restart VS Code.
+   If the file already exists, merge the settings instead of replacing it.
+{
+  "\$schema": "https://app.kilo.ai/config.json",
+  "model": "k13/local-code",
+  "small_model": "k13/local-code",
+  "enabled_providers": ["k13"],
+  "permission": { "edit": "ask", "bash": "ask" },
+  "provider": {
+    "k13": {
+      "name": "K13",
+      "npm": "@ai-sdk/openai-compatible",
+      "options": { "baseURL": "http://$IP:$PORT/v1", "apiKey": "$KEY", "timeout": 1800000 },
+      "models": {
+        "local-code": {
+          "name": "K13 Code",
+          "tool_call": true,
+          "limit": { "context": $(env_get CODE_CONTEXT 65536), "output": 8192 }
+        }
+      }
+    }
+  }
+}
+If VS Code runs on this server, use http://127.0.0.1:$PORT/v1 as baseURL.
+
+The key is a password: keep that file out of git. Next, on this computer: ./scripts/k13ctl.sh mode code
+TXT
+  exit 0
+fi
 cat <<TXT
 
 === On the laptop: save this as k13.patch.json5 ===
