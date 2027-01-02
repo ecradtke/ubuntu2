@@ -31,7 +31,12 @@ def procs():
                 r"openvino/server\.py|streamlit run|sync_freshrss|qdrant", cmd):
             name = ("llama-server" if exe == "llama-server" else "AI server" if "server.py" in cmd else
                     "portal" if "streamlit" in cmd else "rss sync" if "sync_freshrss" in cmd else "qdrant")
-            rows.append((name, int(d), ppid, rss_mb(d), gpu_mb(d)))
+            rows.append([name, int(d), ppid, rss_mb(d), gpu_mb(d)])
+    # The AI server's own Python child (multiprocessing helper that OpenVINO starts on Python 3.14) is not a second server
+    servers = {r[1] for r in rows if r[0] == "AI server"}
+    for r in rows:
+        if r[0] == "AI server" and r[2] in servers:
+            r[0] = "AI srv helper"
     return sorted(rows)
 
 
@@ -48,8 +53,13 @@ def main():
     if len(llamas) > 1 or stray:
         print(f"\n[!] {len(llamas)} llama-server processes; not started by the AI server: {[r[1] for r in stray]}")
     m = system_memory()
+    k13 = sum((r[3] or 0) + (r[4] or 0) for r in rows)
     print(f"\nsystem: {m.get('total_mb')} MB total, {m.get('available_mb')} MB available, "
           f"{m.get('page_cache_mb')} MB page cache (reclaimable)")
+    if m.get("total_mb"):
+        rest = m["total_mb"] - m["available_mb"] - k13
+        print(f"K13 processes: {k13:.0f} MB (RAM + GPU buffers, which share the same 16 GB) | "
+              f"everything else in use (desktop, kernel, other apps): ~{max(rest, 0):.0f} MB")
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=10) as r:
             h = json.load(r)
