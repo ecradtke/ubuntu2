@@ -48,6 +48,7 @@ Full guide (prerequisites, GPU/NPU notes, models, troubleshooting): [docs/instal
 | `update.sh` | `git pull`, refresh packages and units, restart services |
 | `k13ctl.sh` | `status`, `start/stop/restart <svc>`, `logs <svc>`, `sync`, `timer on/off`, `test`, `mode`, `mem`, `probe`, `brief`, `reports`, `backup` |
 | `setup-openclaw.sh` | Lets OpenClaw on your laptop use this server: creates an API key, allows your home network and prints the laptop's settings (`--show`, `--new-key`, `--remove`) |
+| `setup-vscode.sh` | The same for a coding agent in VS Code (Code mode): prints the settings for the Kilo Code extension |
 | `start-llama.sh` | Stop all services, free port 8080 and run llama-server with `Qwen/Qwen3-8B-GGUF:Q4_K_M` (alias `local-llm`, 16k context) for OpenClaw at `http://127.0.0.1:8080/v1`. `--host 0.0.0.0` lets other computers on your network connect |
 | `install-reports.sh` | Schedules the nightly batch reports (`reports/reports.json`) at 00:00: local files + Firestore |
 | `backup_k13.sh`, `backup_postgres.sh`, `install-cron.sh` | Project + Qdrant and PostgreSQL backups to `DROPIT_DIR`, scheduled by cron |
@@ -57,16 +58,17 @@ Full guide (prerequisites, GPU/NPU notes, models, troubleshooting): [docs/instal
 | `uninstall.sh` | Remove the services (data kept) |
 | `run-*.sh`, `_lib.sh` | What systemd actually launches; read settings from `.env` |
 
-## Analysis mode and OpenClaw mode
+## Analysis, OpenClaw and Code mode
 
-The GPU does one job at a time. Switch on the **Model Switcher** tab or with `./scripts/k13ctl.sh mode analysis` / `mode openclaw`:
+The GPU does one job at a time. Switch on the **Model Switcher** tab or with `./scripts/k13ctl.sh mode analysis` / `mode openclaw` / `mode code`:
 
 - **Analysis mode** (default): chat, summaries, the daily brief and nightly reports. OpenClaw gets "in analysis mode" as an error.
 - **OpenClaw mode:** loads `OPENCLAW_MODEL` (Qwen3.5 9B) with a 64K context for OpenClaw on another computer. Chat and summaries are paused.
   Nightly reports wait and are written, for every day missed, within 15 minutes of switching back (up to `QDRANT_RETENTION_DAYS` back).
   The RSS sync keeps running, because embeddings use the NPU.
+- **Code mode:** the same for a coding agent in VS Code, with `CODE_MODEL` (also Qwen3.5 9B). Setup: [docs/install_ubuntu.md](docs/install_ubuntu.md#4d-vs-code-code-mode).
 
-A switch reloads the model, is refused while an answer is being written (unless forced), goes back to the previous mode if the model does not
+A switch reloads the model (unless the next mode uses the same one), is refused while an answer is being written (unless forced), goes back to the previous mode if the model does not
 fit, and is remembered after a reboot. Set up the laptop once: [docs/install_ubuntu.md](docs/install_ubuntu.md#4c-openclaw-on-your-laptop).
 
 ## Portal layout and Services page

@@ -1,9 +1,10 @@
-"""The door for OpenClaw on another computer: a small OpenAI-compatible API on its own port (OPENCLAW_PORT).
+"""The door for OpenClaw and VS Code on another computer: a small OpenAI-compatible API on its own port (OPENCLAW_PORT).
 
 Port 11434 and llama-server stay on 127.0.0.1. This listener offers only GET /v1/models and POST /v1/chat/completions,
 and only to clients that (1) connect from a network in OPENCLAW_ALLOW and (2) send "Authorization: Bearer
-<OPENCLAW_API_KEY>". It answers 503 unless the server is in OpenClaw mode. Requests go to llama-server unchanged apart
-from the model name and the thinking switch, so tool calls and streaming work as llama.cpp implements them.
+<OPENCLAW_API_KEY>". The model id says who is asking: "local-code" is VS Code and needs Code mode, anything else is
+OpenClaw and needs OpenClaw mode; otherwise the answer is 503. Requests go to llama-server unchanged apart from the
+model name and the thinking switch, so tool calls and streaming work as llama.cpp implements them.
 
 It is off until OPENCLAW_API_KEY is set (./scripts/setup-openclaw.sh does that).
 """
@@ -23,7 +24,7 @@ import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from llama_chat import OPENCLAW_ALIAS
+from llama_chat import AGENT_MODES
 
 logger = logging.getLogger("openvino-server.openclaw")
 
@@ -97,9 +98,9 @@ class _Relay(StreamingResponse):
             await asyncio.shield(self.release())
 
 
-def create_app(api_key: str, allow: str, base_url: str, unavailable: Callable[[], Optional[str]],
-               context: Callable[[], Optional[int]], thinking: bool, track: Callable[[int], None]) -> FastAPI:
-    """unavailable() returns why requests cannot be served now (None = ready). track(+1/-1) counts running requests."""
+def create_app(api_key: str, allow: str, base_url: str, unavailable: Callable[[str], Optional[str]],
+               thinking: bool, track: Callable[[int], None]) -> FastAPI:
+    """unavailable(mode) returns why that mode's client cannot be served now (None = ready). track(+1/-1) counts running requests."""
     if not api_key:
         raise ValueError("an API key is required")
     app = FastAPI(title="K13 OpenClaw gateway", docs_url=None, redoc_url=None, openapi_url=None)
@@ -109,10 +110,8 @@ def create_app(api_key: str, allow: str, base_url: str, unavailable: Callable[[]
 
     @app.get("/v1/models")
     async def models():
-        entry = {"id": OPENCLAW_ALIAS, "object": "model", "owned_by": "k13"}
-        if context():
-            entry["context_length"] = context()
-        return {"object": "list", "data": [entry]}
+        return {"object": "list", "data": [{"id": m.alias, "object": "model", "owned_by": "k13",
+                                            "context_length": m.context} for m in AGENT_MODES.values()]}
 
     @app.post("/v1/chat/completions")
     async def chat(request: Request):
@@ -122,10 +121,11 @@ def create_app(api_key: str, allow: str, base_url: str, unavailable: Callable[[]
             body = None
         if not isinstance(body, dict):
             return _error(400, "The request body must be a JSON object.", "invalid_request_error")
-        why = unavailable()
+        mode = "code" if body.get("model") == AGENT_MODES["code"].alias else "openclaw"
+        why = unavailable(mode)
         if why:
             return _error(503, why, "unavailable")
-        body["model"] = OPENCLAW_ALIAS
+        body["model"] = AGENT_MODES[mode].alias
         if not thinking:
             kwargs = body.get("chat_template_kwargs")
             body["chat_template_kwargs"] = {**(kwargs if isinstance(kwargs, dict) else {}), "enable_thinking": False}

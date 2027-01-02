@@ -73,8 +73,9 @@ def main():
         ok = False
         print(f"[!] Embedding test failed: {err or 'HTTP ' + str(status)}")
 
-    if ((h or {}).get("mode") or {}).get("mode") == "openclaw":
-        print("[*] Chat test skipped: OpenClaw mode is on (back to summaries: ./scripts/k13ctl.sh mode analysis)")
+    mode = ((h or {}).get("mode") or {}).get("mode", "analysis")
+    if mode != "analysis":
+        print(f"[*] Chat test skipped: {mode} mode is on (back to summaries: ./scripts/k13ctl.sh mode analysis)")
         return 0 if ok else 1
 
     print("[*] Chat test...")

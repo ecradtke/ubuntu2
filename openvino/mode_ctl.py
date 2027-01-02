@@ -26,15 +26,15 @@ def describe(m):
     print(f"mode    : {m['mode']} ({m['state']})")
     print(f"model   : {m['model']}")
     door = f"port {oc['port']} open for {oc['allow'] or 'this computer only'}" if oc["listening"] else (
-        "port not open: see ./scripts/k13ctl.sh logs openvino" if oc["configured"] else "not set up: ./scripts/setup-openclaw.sh")
-    print(f"openclaw: {door}")
+        "port not open: see ./scripts/k13ctl.sh logs openvino" if oc["configured"] else "not set up: ./scripts/setup-openclaw.sh or ./scripts/setup-vscode.sh")
+    print(f"access  : {door}")
     if m["state"] == "error":
         print(f"[!] {m['error']}")
 
 
 def main():
     ap = argparse.ArgumentParser(prog="k13ctl.sh mode")
-    ap.add_argument("mode", nargs="?", choices=["analysis", "openclaw"])
+    ap.add_argument("mode", nargs="?", choices=["analysis", "openclaw", "code"])
     ap.add_argument("--force", action="store_true", help="switch even if an answer is being written (it is cut off)")
     ap.add_argument("--url", default="http://127.0.0.1:11434")
     ap.add_argument("--wait", type=int, default=3600, help="seconds to wait (the first switch downloads the model)")

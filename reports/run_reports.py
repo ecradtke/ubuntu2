@@ -315,7 +315,7 @@ def build_prompt(report: dict, arts: list[dict], tz, label: str) -> str:
 
 
 class Held(Exception):
-    """The AI server is in OpenClaw mode; the reports wait until it is back in analysis mode."""
+    """The AI server is in OpenClaw or Code mode; the reports wait until it is back in analysis mode."""
 
 
 def post_with_retry(requests, url: str, payload: dict, timeout: int, wait_s: int):
@@ -327,7 +327,7 @@ def post_with_retry(requests, url: str, payload: dict, timeout: int, wait_s: int
             if r.status_code != 503:
                 r.raise_for_status()
                 return r.json()
-            if r.headers.get("X-K13-Mode") == "openclaw":
+            if r.headers.get("X-K13-Mode"):   # sent only in openclaw and code mode
                 raise Held
             why = r.text[:200]
         except requests.exceptions.ConnectionError as e:
@@ -382,9 +382,9 @@ def save_firestore(client, env: dict, rec: dict) -> str:
     return doc_id
 
 
-# ---------------------------------------------------------------- reports held by OpenClaw mode
+# ---------------------------------------------------------------- reports held by OpenClaw / Code mode
 def load_held(out_dir: Path) -> dict[str, list[str]]:
-    """{date: [report ids]} still to be written, from earlier runs that met OpenClaw mode."""
+    """{date: [report ids]} still to be written, from earlier runs that met OpenClaw or Code mode."""
     try:
         return json.loads((out_dir / HELD_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -558,7 +558,7 @@ def main(argv=None) -> int:
             if not run_report(r, env, q, coll, tz, args, fs, requests):
                 failed.append(r["id"])
         except Held:
-            print("\n[reports] OpenClaw mode is on: the remaining reports are held. "
+            print("\n[reports] OpenClaw or Code mode is on: the remaining reports are held. "
                   "Switch back with ./scripts/k13ctl.sh mode analysis")
             if not scheduled:
                 return 1

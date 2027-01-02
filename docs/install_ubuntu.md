@@ -141,6 +141,25 @@ Go back to summaries with `./scripts/k13ctl.sh mode analysis` or the Model Switc
   16384), restart with `./scripts/k13ctl.sh restart openvino`, and set the same `contextWindow` on the laptop.
 - **The server's address changed:** reserve it in your router, or use `<server-name>.local` in `baseUrl`.
 
+## 4d. VS Code (Code mode)
+Code mode gives the GPU to a coding agent in VS Code, on your laptop or on this computer. It uses the same port and key as OpenClaw (4c).
+```bash
+./scripts/setup-vscode.sh              # creates the key if there is none yet, and prints the VS Code settings
+./scripts/k13ctl.sh mode code          # or the Code mode button on the Model Switcher tab
+```
+In VS Code, install the **Kilo Code** extension, save the printed block as `~/.config/kilo/kilo.jsonc` and restart VS Code. It needs no account.
+Go back to summaries with `./scripts/k13ctl.sh mode analysis`.
+- **Model:** `CODE_MODEL` (Qwen3.5 9B by default, the same file as OpenClaw mode, so switching between those two does not reload it). A bigger one to
+  try is `unsloth/gemma-4-12b-it-GGUF:Q4_K_M` (7.1 GB): set it in `.env`, then `./scripts/k13ctl.sh restart openvino`.
+- **Slow first answer:** Kilo Code starts every task with a prompt of about 16K tokens. Later steps of the same task reuse most of it.
+- **No autocomplete while typing:** this setup is for the chat/agent panel only.
+- **Permissions:** the printed settings make Kilo Code ask before it edits a file or runs a command. Keep that on with a small model.
+- **Privacy:** prompts and code go to this server only (`enabled_providers` turns off the cloud models). Kilo Code sends usage statistics unless
+  VS Code's `telemetry.telemetryLevel` is `off`.
+- **The model does not fit:** lower `CODE_CONTEXT` in `.env` (32768), restart as above, and change `context` in `kilo.jsonc` to match.
+- **Why this extension:** Continue is no longer maintained, Cline went into maintenance mode in December 2026, and VS Code's own way to use local
+  models without a GitHub account is due to be removed in February 2027.
+
 ## 5. Everyday commands
 | Task | Command |
 |---|---|
@@ -150,7 +169,7 @@ Go back to summaries with `./scripts/k13ctl.sh mode analysis` or the Model Switc
 | Sync RSS now | `./scripts/k13ctl.sh sync` (skipped if a sync is already running on this or another computer) |
 | Pause / resume the 5-minute sync | `./scripts/k13ctl.sh timer off` / `on` |
 | Nightly reports | `./scripts/k13ctl.sh reports --dry-run` / `reports` / `logs reports` |
-| Give the GPU to OpenClaw / back to summaries | `./scripts/k13ctl.sh mode openclaw` / `mode analysis` |
+| Give the GPU to OpenClaw / VS Code / back to summaries | `./scripts/k13ctl.sh mode openclaw` / `mode code` / `mode analysis` |
 | Run llama-server alone, with everything else stopped | `./scripts/start-llama.sh` |
 | After editing `.env` | `./scripts/k13ctl.sh restart all` |
 | Update code | `./scripts/update.sh` |

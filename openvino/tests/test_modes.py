@@ -1,4 +1,4 @@
-"""Offline tests for analysis / OpenClaw mode: the real AI server with a fake llama-server, no GPU, NPU or downloads.
+"""Offline tests for analysis / OpenClaw / Code mode: the real AI server with a fake llama-server, no GPU, NPU or downloads.
 
     .venv-openvino/bin/python -m pip install pytest && .venv-openvino/bin/python -m pytest openvino/tests -q
 """
@@ -29,16 +29,16 @@ class Server:
         self.log = tmp / "llama.log"
         self.log.touch()
         self.mode_file = tmp / "ai_mode"
-        for name in ("analysis.gguf", "agent.gguf", "other.gguf"):
+        for name in ("analysis.gguf", "agent.gguf", "coder.gguf", "other.gguf"):
             (tmp / name).write_bytes(b"GGUF")
-        self.models = {n: str(tmp / f"{n}.gguf") for n in ("analysis", "agent", "other")}
+        self.models = {n: str(tmp / f"{n}.gguf") for n in ("analysis", "agent", "coder", "other")}
         port, self.gw_port = free_port(), free_port()
         self.url, self.gw = f"http://127.0.0.1:{port}", f"http://127.0.0.1:{self.gw_port}"
         self.env = {**os.environ, "SERVER_PORT": str(port), "OPENCLAW_PORT": str(self.gw_port), "OPENCLAW_HOST": "0.0.0.0",
                     "LLAMA_PORT": str(free_port()), "LLAMA_SERVER_BIN": str(HERE / "fake_llama_server.py"),
                     "LLAMA_MODELS_DIR": str(tmp), "MODELS_DIR": str(tmp), "AI_MODE_FILE": str(self.mode_file),
                     "LLAMA_LOG_FILE": "", "FAKE_LLAMA_LOG": str(self.log), "HF_HUB_OFFLINE": "1",
-                    "CHAT_MODEL": self.models["analysis"], "OPENCLAW_MODEL": self.models["agent"],
+                    "CHAT_MODEL": self.models["analysis"], "OPENCLAW_MODEL": self.models["agent"], "CODE_MODEL": self.models["coder"],
                     "OPENCLAW_API_KEY": KEY, "OPENCLAW_ALLOW": "", **env}
         self.start()
 
@@ -69,9 +69,13 @@ class Server:
     def ask(self, text="hello there", **kw):
         return requests.post(f"{self.url}/api/chat", json={"messages": [{"role": "user", "content": text}], **kw}, timeout=30)
 
-    def agent(self, text="ping", headers=AUTH, **kw):
+    def agent(self, text="ping", headers=AUTH, model="x", **kw):
         return requests.post(f"{self.gw}/v1/chat/completions", headers=headers, timeout=30, **{k: kw.pop(k) for k in ("stream",) if k in kw},
-                             json={"model": "x", "messages": [{"role": "user", "content": text}], **kw.pop("body", {})})
+                             json={"model": model, "messages": [{"role": "user", "content": text}], **kw.pop("body", {})})
+
+
+def llama_pid(server):
+    return subprocess.run(["pgrep", "-P", str(server.proc.pid), "-f", "fake_llama_server"], capture_output=True, text=True).stdout.strip()
 
 
 @pytest.fixture
@@ -104,6 +108,39 @@ def test_modes_take_turns_and_survive_a_restart(server):
     assert server.ask().status_code == 200
 
 
+def test_code_mode_serves_vs_code_only(server):
+    assert server.switch("code").json()["model"] == server.models["coder"]
+    m = server.settle()
+    assert (m["mode"], m["model"], m["code"]["listening"]) == ("code", server.models["coder"], True)
+    assert server.ask().headers["X-K13-Mode"] == "code"
+    assert server.agent(model="local-code").status_code == 200
+    assert json.loads(server.log.read_text().splitlines()[-1])["model"] == "local-code"
+    r = server.agent(model="local-llm")
+    assert r.status_code == 503 and "is in Code mode" in r.json()["error"]["message"]
+    server.stop()
+    server.start()
+    assert server.settle()["mode"] == "code"
+    server.switch("openclaw")
+    assert server.settle()["model"] == server.models["agent"]
+    assert server.agent(model="local-code").status_code == 503
+
+
+@pytest.mark.parametrize("server", [{"OPENCLAW_MODEL": "", "CODE_MODEL": ""}], indirect=True)
+def test_same_model_is_not_reloaded_between_openclaw_and_code(server):
+    same = Path(server.env["LLAMA_MODELS_DIR"]) / "qwen3.5-9b-gguf"   # both default to this model
+    same.mkdir()
+    (same / "Qwen3.5-9B-Q4_K_M.gguf").write_bytes(b"GGUF")
+    server.switch("openclaw")
+    server.settle()
+    pid = llama_pid(server)
+    server.switch("code")
+    assert server.settle()["mode"] == "code" and llama_pid(server) == pid
+    assert server.agent(model="local-code").status_code == 200
+    server.switch("analysis")
+    server.settle()
+    assert llama_pid(server) != pid
+
+
 def test_answers_keep_non_ascii_characters(server):
     assert server.ask("accents").json()["message"]["content"] == "“Ångström” – 5 €"
 
@@ -124,6 +161,7 @@ def test_key_and_request_rewriting(server):
         assert server.agent(headers=headers).status_code == 401
         assert requests.get(f"{server.gw}/v1/models", headers=headers).status_code == 401
     assert requests.get(f"{server.gw}/v1/models", headers=AUTH).json()["data"][0]["id"] == "local-llm"
+    assert requests.get(f"{server.gw}/v1/models", headers=AUTH).json()["data"][1]["id"] == "local-code"
     assert requests.get(f"{server.gw}/api/mode", headers=AUTH).status_code == 404   # nothing else is exposed
 
     tools = [{"type": "function", "function": {"name": "f", "parameters": {}}}]
@@ -144,8 +182,9 @@ def test_other_networks_are_refused(server):
 
 @pytest.mark.parametrize("server", [{"OPENCLAW_API_KEY": ""}], indirect=True)
 def test_closed_without_a_key(server):
-    r = server.switch("openclaw")
-    assert r.status_code == 409 and "setup-openclaw.sh" in r.json()["message"]
+    for mode, script in (("openclaw", "setup-openclaw.sh"), ("code", "setup-vscode.sh")):
+        r = server.switch(mode)
+        assert r.status_code == 409 and script in r.json()["message"]
     with pytest.raises(requests.ConnectionError):
         requests.get(f"{server.gw}/v1/models", headers=AUTH)
 

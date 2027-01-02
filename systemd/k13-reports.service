@@ -11,6 +11,6 @@ WorkingDirectory=@REPO@
 ExecStart=/bin/bash @REPO@/scripts/run-reports.sh
 # loading the chat model plus several reports can take a while
 RuntimeMaxSec=3h
-# exit code 75 = held because OpenClaw mode is on: try again until the server is back in analysis mode
+# exit code 75 = held because OpenClaw or Code mode is on: try again until the server is back in analysis mode
 RestartForceExitStatus=75
 RestartSec=15min

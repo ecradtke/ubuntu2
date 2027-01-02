@@ -288,8 +288,9 @@ def top_nav() -> None:
     if h:
         pill = (f'<span class="k-dot on"></span>GPU: <b>{html.escape(str(h.get("llm_hardware", "?")))}</b>'
                 f' &bull; NPU: <i>{html.escape(str(h.get("embed_hardware", "?")))}</i>')
-        if (h.get("mode") or {}).get("mode") == "openclaw":
-            pill += ' &bull; <b>OpenClaw</b>'
+        agent = {"openclaw": "OpenClaw", "code": "Code"}.get((h.get("mode") or {}).get("mode"))
+        if agent:
+            pill += f' &bull; <b>{agent}</b>'
     else:
         pill = '<span class="k-dot off"></span>AI server offline'
     with st.container(key="k13_topnav"):

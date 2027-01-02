@@ -5,8 +5,9 @@ Embeddings (bge) are compiled by OpenVINO for the NPU, in this process. Chat run
 unchanged for the portal, the RSS sync and the brief script: Ollama-style /api/chat, /api/generate, /api/embed,
 /api/embeddings, /api/count_tokens, /api/switch-model, /healthz, plus OpenAI /v1/embeddings.
 
-The GPU serves one job at a time, chosen with /api/mode: "analysis" (the portal, reports and brief) or "openclaw" (an
-OpenClaw agent on another computer, through the separate key-protected port in openclaw_gateway.py).
+The GPU serves one job at a time, chosen with /api/mode: "analysis" (the portal, reports and brief), "openclaw" (an
+OpenClaw agent on another computer) or "code" (a coding agent in VS Code). The last two connect through the separate
+key-protected port in openclaw_gateway.py.
 """
 import os
 import sys
@@ -69,7 +70,7 @@ if HF_TOKEN:
 llm_lock = threading.Lock()
 
 # What the GPU is used for. Remembered in AI_MODE_FILE, so a reboot does not silently change it.
-MODES = ("analysis", "openclaw")
+MODES = ("analysis", *llama_chat.AGENT_MODES)
 AI_MODE_FILE = os.getenv("AI_MODE_FILE") or os.path.join(MODELS_DIR, "ai_mode")
 OPENCLAW_API_KEY = (os.getenv("OPENCLAW_API_KEY") or "").strip()
 OPENCLAW_HOST = os.getenv("OPENCLAW_HOST") or "0.0.0.0"
@@ -82,7 +83,7 @@ def _saved_mode() -> str:
             saved = f.read().strip()
     except OSError:
         return "analysis"
-    return "openclaw" if saved == "openclaw" and OPENCLAW_API_KEY else "analysis"
+    return saved if saved in llama_chat.AGENT_MODES and OPENCLAW_API_KEY else "analysis"
 
 
 def _set_mode(mode: str) -> None:
@@ -330,9 +331,10 @@ def load_chat_model(repo_id: str, mode: Optional[str] = None) -> None:
         llm_init_error = f"Download error for {repo_id}: {e}"
         logger.error(f"[chat] {llm_init_error}")
         raise
-    ctx = llama_chat.OPENCLAW_CONTEXT if mode == "openclaw" else llama_chat.context_for(repo_id)
+    agent = llama_chat.AGENT_MODES.get(mode)
+    ctx = agent.context if agent else llama_chat.context_for(repo_id)
     try:
-        llama.start(repo_id, path, ctx, alias=llama_chat.OPENCLAW_ALIAS if mode == "openclaw" else None)
+        llama.start(repo_id, path, ctx, alias=agent.alias if agent else None)
     except Exception as e:
         llm_init_error = str(e)
         logger.error(f"[chat] {llm_init_error}")
@@ -388,11 +390,16 @@ def _watchdog():
             llm_lock.release()
 
 
-def _gateway_unavailable() -> Optional[str]:
-    """Why OpenClaw cannot be served right now (None = it can)."""
-    if ai_mode != "openclaw":
-        return ("The K13 server is in analysis mode. Switch it to OpenClaw mode in the portal (Model Switcher) or "
-                "with ./scripts/k13ctl.sh mode openclaw")
+def _mode_title(mode: str) -> str:
+    agent = llama_chat.AGENT_MODES.get(mode)
+    return f"{agent.title} mode" if agent else "analysis mode"
+
+
+def _gateway_unavailable(wanted: str) -> Optional[str]:
+    """Why the client of this mode (OpenClaw or VS Code) cannot be served right now (None = it can)."""
+    if ai_mode != wanted:
+        return (f"The K13 server is in {_mode_title(ai_mode)}. Switch it to {_mode_title(wanted)} in the portal "
+                f"(Model Switcher) or with ./scripts/k13ctl.sh mode {wanted}")
     if model_switch_status["state"] == "loading" or not llama.alive():
         return "The K13 server is loading its model. Try again in a minute."
     return None
@@ -407,7 +414,7 @@ def _start_gateway() -> None:
     try:
         import openclaw_gateway
         app_ = openclaw_gateway.create_app(OPENCLAW_API_KEY, os.getenv("OPENCLAW_ALLOW") or "", llama_chat.BASE_URL,
-                                           _gateway_unavailable, lambda: llama_chat.OPENCLAW_CONTEXT, LLM_THINKING, _track)
+                                           _gateway_unavailable, LLM_THINKING, _track)
         gateway = openclaw_gateway.Gateway(app_, OPENCLAW_HOST, OPENCLAW_PORT)
         gateway.start()
         logger.info(f"[openclaw] Listening on {OPENCLAW_HOST}:{OPENCLAW_PORT} for "
@@ -434,7 +441,8 @@ async def lifespan(app: FastAPI):
 
     # 2. Chat model in the background: the first start downloads the GGUF, and the API should answer meanwhile
     def _start_chat():
-        first = llama_chat.OPENCLAW_MODEL if ai_mode == "openclaw" else DEFAULT_LLM_REPO
+        agent = llama_chat.AGENT_MODES.get(ai_mode)
+        first = agent.model if agent else DEFAULT_LLM_REPO
         model_switch_status.update(state="loading", model=first, error=None)
         with llm_lock:
             try:
@@ -489,7 +497,7 @@ class SwitchModelRequest(BaseModel):
     model: str = Field(..., description="GGUF model: '<hf-repo>:<quant>', e.g. 'Qwen/Qwen3-8B-GGUF:Q4_K_M'.")
 
 class ModeRequest(BaseModel):
-    mode: str = Field(..., description="'analysis' or 'openclaw'")
+    mode: str = Field(..., description="'analysis', 'openclaw' or 'code'")
     force: bool = Field(False, description="switch even if an answer is being written (it is cut off)")
 
 class SwitchEmbedModelRequest(BaseModel):
@@ -579,10 +587,10 @@ def _compute_embedding(text: str) -> List[float]:
             return norm_embeddings[0].tolist()
 
 def ensure_llm():
-    if ai_mode == "openclaw":
+    if ai_mode != "analysis":
         # The header lets batch jobs (reports/run_reports.py) tell "held" from "still loading"
-        raise HTTPException(status_code=503, headers={"X-K13-Mode": "openclaw"}, detail=(
-            "OpenClaw mode is on, so summaries and chat are paused. Switch back in the portal (Model Switcher) or "
+        raise HTTPException(status_code=503, headers={"X-K13-Mode": ai_mode}, detail=(
+            f"{_mode_title(ai_mode)} is on, so summaries and chat are paused. Switch back in the portal (Model Switcher) or "
             "with ./scripts/k13ctl.sh mode analysis"))
     if model_switch_status["state"] == "loading":
         raise HTTPException(status_code=503, detail=f"Loading chat model {model_switch_status['model']}...")
@@ -794,7 +802,9 @@ def get_device_info():
 
 
 def mode_report() -> Dict[str, Any]:
-    """The current mode, and where OpenClaw connects (never the key)."""
+    """The current mode, and where OpenClaw and VS Code connect (never the key)."""
+    door = {"configured": bool(OPENCLAW_API_KEY), "listening": bool(gateway and gateway.listening()),
+            "port": OPENCLAW_PORT, "allow": os.getenv("OPENCLAW_ALLOW") or ""}
     return {
         "mode": ai_mode,
         "state": model_switch_status["state"],
@@ -802,9 +812,7 @@ def mode_report() -> Dict[str, Any]:
         "model": current_llm_repo,
         "analysis_model": analysis_llm_repo,
         "active_requests": _active,
-        "openclaw": {"configured": bool(OPENCLAW_API_KEY), "listening": bool(gateway and gateway.listening()),
-                     "port": OPENCLAW_PORT, "allow": os.getenv("OPENCLAW_ALLOW") or "",
-                     "model": llama_chat.OPENCLAW_MODEL, "context": llama_chat.OPENCLAW_CONTEXT},
+        **{name: {**door, "model": m.model, "context": m.context} for name, m in llama_chat.AGENT_MODES.items()},
     }
 
 
@@ -923,7 +931,12 @@ def _switch_to(requested: str, mode: str) -> None:
     with llm_lock:
         failure = None
         try:
-            load_chat_model(requested, mode)
+            agent = llama_chat.AGENT_MODES.get(mode)
+            # OpenClaw and Code mode usually share one setup: then only the mode changes, without a reload. Running
+            # answers mean the switch was forced, and a reload is what cuts them off.
+            if not (agent and mode != ai_mode and not _active and llama.ready()
+                    and (llama.model_id, llama.ctx) == (requested, agent.context)):
+                load_chat_model(requested, mode)
             if llama.device != "GPU" and not SWITCH_ALLOW_CPU:
                 failure = (f"{requested} did not fit on the Intel GPU (layers on GPU: {llama.offload or '0'}), "
                            "which makes it far too slow. Pick a smaller model, or set SWITCH_ALLOW_CPU=on.")
@@ -958,20 +971,21 @@ async def get_mode():
 
 @app.post("/api/mode")
 async def set_mode(req: ModeRequest):
-    """Give the GPU to the summaries ("analysis") or to OpenClaw ("openclaw"). Reloads the model."""
+    """Give the GPU to the summaries ("analysis"), OpenClaw ("openclaw") or VS Code ("code"). Loads that mode's model."""
     if req.mode not in MODES:
         raise HTTPException(status_code=400, detail=f"mode must be one of {', '.join(MODES)}")
     if model_switch_status["state"] == "loading":
         return JSONResponse(status_code=409, content={"status": "busy", "message": "A model is already loading. Try again in a minute."})
     if req.mode == ai_mode and llama.alive():
         return {"status": "ready", "mode": ai_mode, "message": f"Already in {ai_mode} mode."}
-    if req.mode == "openclaw" and not OPENCLAW_API_KEY:
+    agent = llama_chat.AGENT_MODES.get(req.mode)
+    if agent and not OPENCLAW_API_KEY:
         return JSONResponse(status_code=409, content={"status": "not_configured", "message":
-                            "OpenClaw access is not set up yet. Run ./scripts/setup-openclaw.sh on the server first."})
+                            f"{agent.title} access is not set up yet. Run {agent.setup} on the server first."})
     if _active and not req.force:
         return JSONResponse(status_code=409, content={"status": "in_use", "message":
                             f"{_active} answer(s) are being written right now. Wait for them, or force the switch to cut them off."})
-    target = llama_chat.OPENCLAW_MODEL if req.mode == "openclaw" else analysis_llm_repo
+    target = agent.model if agent else analysis_llm_repo
     model_switch_status.update(state="loading", model=target, error=None)
     threading.Thread(target=_switch_to, args=(target, req.mode), daemon=True).start()
     return {"status": "loading", "mode": req.mode, "model": target,
@@ -987,9 +1001,9 @@ async def switch_model(req: SwitchModelRequest):
     if model_switch_status["state"] == "loading":
         return JSONResponse(status_code=409, content={"status": "busy", "message": "A model switch is already in progress.",
                                                       "model": model_switch_status["model"]})
-    if ai_mode == "openclaw":
-        return JSONResponse(status_code=409, content={"status": "openclaw_mode", "model": current_llm_repo, "message":
-                            "OpenClaw mode is on. Switch back to analysis mode before changing the model."})
+    if ai_mode != "analysis":
+        return JSONResponse(status_code=409, content={"status": f"{ai_mode}_mode", "model": current_llm_repo, "message":
+                            f"{_mode_title(ai_mode)} is on. Switch back to analysis mode before changing the model."})
     model_switch_status.update(state="loading", model=requested, error=None)
     threading.Thread(target=_switch_to, args=(requested, "analysis"), daemon=True).start()
     return {"status": "loading", "model": requested,

@@ -122,8 +122,8 @@ def main():
     r = requests.post(f"{ov}/api/chat", json={"model": env.get("CHAT_MODEL", ""), "stream": False,
         "messages": [{"role": "system", "content": "You are an objective news editor writing a short public brief."},
                      {"role": "user", "content": build_prompt(a.query, arts)}]}, timeout=900)
-    if r.status_code == 503 and r.headers.get("X-K13-Mode") == "openclaw":
-        sys.exit("OpenClaw mode is on, so the brief can't run. Switch back with: ./scripts/k13ctl.sh mode analysis")
+    if r.status_code == 503 and r.headers.get("X-K13-Mode"):   # openclaw or code
+        sys.exit(f"{r.headers['X-K13-Mode']} mode is on, so the brief can't run. Switch back with: ./scripts/k13ctl.sh mode analysis")
     r.raise_for_status()
     body = strip_thinking(r.json()["message"]["content"])
     print(f"Generated in {time.time() - t0:.0f}s")

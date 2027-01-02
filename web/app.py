@@ -12,7 +12,7 @@ except ImportError:  # pragma: no cover
 import ollama
 import requests
 
-from k13_models import EMBED_DIMS, LLM_BY_REPO, model_label, request_mode, switch_status
+from k13_models import EMBED_DIMS, LLM_BY_REPO, MODE_NAMES, model_label, request_mode, switch_status
 from k13_config import env_value
 from k13_theme import apply_theme, side_title, status_card, top_nav, icon, CYAN
 
@@ -600,9 +600,10 @@ else:
 # Live model state from the inference server (switching itself is on the Model Switcher page)
 _current_server_model, _switch_state, _switch_error = switch_status(ollama_api, "llm", DEFAULT_LLM_MODEL)
 _current_embed_model, _embed_switch_state, _ = switch_status(ollama_api, "embed", DEFAULT_EMBED_MODEL)
-_openclaw_mode = (_health.get("mode") or {}).get("mode") == "openclaw"
-if _openclaw_mode and _switch_state != "loading":
-    st.sidebar.warning("OpenClaw mode is on, so chat and summaries are paused.")
+_mode = (_health.get("mode") or {}).get("mode", "analysis")
+_paused = _mode != "analysis"   # OpenClaw or VS Code has the GPU
+if _paused and _switch_state != "loading":
+    st.sidebar.warning(f"{MODE_NAMES.get(_mode, _mode)} is on, so chat and summaries are paused.")
     if st.sidebar.button("Switch to Analysis mode", key="btn_mode_analysis", use_container_width=True):
         _ok, _msg = request_mode(ollama_api, "analysis")
         if _ok:
@@ -911,7 +912,7 @@ if not st.session_state.messages and not preset_query:
 
 # Process input
 user_input = st.chat_input("Ask about breaking events, summaries, or specific topics (e.g. gas prices, Minnesota politics)...",
-                           disabled=_openclaw_mode)
+                           disabled=_paused)
 active_query = preset_query if preset_query else user_input
 
 if active_query:

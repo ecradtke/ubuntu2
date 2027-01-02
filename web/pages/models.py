@@ -50,33 +50,39 @@ if flash:
 mode_info = h.get("mode") or {}
 mode = mode_info.get("mode", "analysis")
 if mode_info:
-    oc = mode_info.get("openclaw") or {}
+    agents = {k: mode_info[k] for k in ("openclaw", "code") if mode_info.get(k)}   # an older server has no "code"
+    agent_model = {k: f"{model_label(a.get('model', ''))} · {int(a.get('context') or 0) // 1024}K context"
+                   for k, a in agents.items()}
     section("zap", "Who Uses the GPU")
     MODE_CARDS = (
-        ("analysis", "Analysis mode", "Summaries, chat, the daily brief and nightly reports. OpenClaw is paused.",
+        ("analysis", "Analysis mode", "Summaries, chat, the daily brief and nightly reports. OpenClaw and VS Code are paused.",
          f"{model_label(mode_info.get('analysis_model', ''))}"),
         ("openclaw", "OpenClaw mode", "OpenClaw on your other computer. Summaries and chat are paused, and nightly "
          "reports wait until you switch back.",
-         f"{model_label(oc.get('model', ''))} · {int(oc.get('context') or 0) // 1024}K context"),
+         agent_model.get("openclaw")),
+        ("code", "Code mode", "A coding agent in VS Code. Summaries and chat are paused, and nightly reports wait until "
+         "you switch back.", agent_model.get("code")),
     )
+    MODE_CARDS = [c for c in MODE_CARDS if c[0] == "analysis" or c[0] in agents]
     force = st.session_state.get("mode_force", False)
-    for col, (key, name, desc, model_text) in zip(st.columns(2, gap="medium"), MODE_CARDS):
+    for col, (key, name, desc, model_text) in zip(st.columns(len(MODE_CARDS), gap="medium"), MODE_CARDS):
         with col, st.container(key=f"card_mode_{key}"):
             tag = '<span class="k-tag active">On</span>' if key == mode else ""
             st.markdown(f'<b style="font-size:1rem">{name}</b>{tag}'
-                        f'<div style="font-size:.86rem;color:#cbd5e1;margin:8px 0;min-height:2.6em">{desc}</div>'
+                        f'<div style="font-size:.86rem;color:#cbd5e1;margin:8px 0;min-height:4em">{desc}</div>'
                         f'<div class="mono" style="font-size:.76rem;color:#94a3b8;margin-bottom:8px">{esc(model_text)}</div>',
                         unsafe_allow_html=True)
-            needs_setup = key == "openclaw" and not oc.get("configured")
+            agent = agents.get(key)
+            needs_setup = bool(agent) and not agent.get("configured")
             label = "On" if key == mode else f"Switch to {name} →"
             if st.button(label, key=f"mode_{key}", type="secondary" if key == mode else "primary", use_container_width=True,
                          disabled=key == mode or state == "loading" or needs_setup):
                 st.session_state.mdl_flash = request_mode(OPENVINO_URL, key, force)
                 st.rerun()
             if needs_setup:
-                st.caption("Not set up yet. Run ./scripts/setup-openclaw.sh on the server once.")
-            elif key == "openclaw" and not oc.get("listening"):
-                st.caption(f"⚠️ Port {oc.get('port')} is not open. See the AI server log on the Services tab.")
+                st.caption(f"Not set up yet. Run ./scripts/setup-{'vscode' if key == 'code' else 'openclaw'}.sh on the server once.")
+            elif agent and not agent.get("listening"):
+                st.caption(f"⚠️ Port {agent.get('port')} is not open. See the AI server log on the Services tab.")
     if mode_info.get("active_requests"):
         st.checkbox(f"Switch anyway: {mode_info['active_requests']} answer(s) are being written and would be cut off",
                     key="mode_force")
@@ -156,7 +162,7 @@ with hl:
     section("zap", "Curated GGUF Chat Models (llama.cpp)")
     st.caption("Q4_K_M GGUF models from Hugging Face, run by llama.cpp on the Intel Arc GPU. The first switch to a "
                "model downloads it. A model that does not fit in memory at its context size is rolled back."
-               + (" Switch to Analysis mode to change the model." if mode == "openclaw" else ""))
+               + (" Switch to Analysis mode to change the model." if mode != "analysis" else ""))
 hr.markdown(f'<div class="mono" style="text-align:right;font-size:.8rem;color:#94a3b8">Active: '
             f'<b style="color:#7dd3fc">{esc(current.split("/")[-1])}</b></div>', unsafe_allow_html=True)
 
@@ -199,13 +205,13 @@ for i in range(0, len(shown), 2):
                 f1.markdown(f'<span class="mono" style="font-size:.76rem;color:#64748b">Context: {m.context // 1000}k · '
                             f'{esc(m.params)}</span>', unsafe_allow_html=True)
                 f2.button("Active" if is_active else "Switch to Model →", key=f"sw_{m.repo}", type="secondary" if is_active else "primary",
-                          disabled=is_active or state == "loading" or mode == "openclaw", use_container_width=True, on_click=do_switch, args=(m.repo,))
+                          disabled=is_active or state == "loading" or mode != "analysis", use_container_width=True, on_click=do_switch, args=(m.repo,))
 
 with st.expander("✏️ Custom Hugging Face repo"):
     custom = st.text_input("Hugging Face GGUF repo", placeholder="<owner>/<model>-GGUF:Q4_K_M",
                            help="Any GGUF repo plus the quantization (Q4_K_M, Q5_K_M, Q8_0, ...) or file name after ':'. "
                                 "Models not in the list run with a 16K context.").strip()
-    if st.button("Switch to custom model", disabled=not custom or state == "loading" or mode == "openclaw"):
+    if st.button("Switch to custom model", disabled=not custom or state == "loading" or mode != "analysis"):
         do_switch(custom)
         st.rerun()
 
@@ -275,7 +281,7 @@ else:
                                    f" · {_gb(switchable[i].get('size_bytes')):.1f} GB · {switchable[i]['source']}"),
             key="loc_pick")
         chosen = switchable[pick]
-        busy = (state == "loading" or mode == "openclaw") if chosen["kind"] == "chat" else embed_state == "loading"
+        busy = (state == "loading" or mode != "analysis") if chosen["kind"] == "chat" else embed_state == "loading"
         if chosen["kind"] == "embedding" and chosen.get("dims") and EMBED_DIMS.get(current_embed) \
                 and chosen["dims"] != EMBED_DIMS.get(current_embed):
             st.warning(f"⚠️ {chosen['name']} has {chosen['dims']} dims (current: {EMBED_DIMS[current_embed]}): "
